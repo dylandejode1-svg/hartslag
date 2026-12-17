@@ -1,0 +1,891 @@
+<!doctype html>
+<html lang="nl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>Hartslag</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+ :root{--bg:#0f1115;--paneel:#181b22;--rand:#262b36;--tekst:#e8eaf0;--zacht:#8b93a7;--rood:#ff4d64;--groen:#4cd68a;--blauw:#5aa9ff;--oranje:#ffa24c}
+ *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+ html,body{margin:0;background:var(--bg);color:var(--tekst);font-family:system-ui,"Segoe UI",Roboto,sans-serif}
+ body{padding-bottom:calc(72px + env(safe-area-inset-bottom))}
+ header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;background:rgba(15,17,21,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--rand)}
+ header h1{font-size:1.1em;margin:0;font-weight:650}
+ #pil{margin-left:auto;padding:4px 10px;border-radius:20px;background:#2a2f3a;color:var(--zacht);font-size:.8em}
+ #pil.ok{background:#173527;color:var(--groen)}
+ #pil.let{background:#3a2a16;color:var(--oranje)}
+ .tab{display:none;padding:14px 14px 4px}
+ .tab.actief{display:block}
+ .paneel{background:var(--paneel);border:1px solid var(--rand);border-radius:16px;padding:14px;margin-bottom:14px}
+ .label{color:var(--zacht);font-size:.75em;text-transform:uppercase;letter-spacing:.06em}
+ .zacht{color:var(--zacht)}
+ .klein{font-size:.82em;line-height:1.4}
+ canvas{width:100%;display:block;border-radius:10px;background:#12151b}
+ button,select{background:#262b36;color:var(--tekst);border:1px solid #333a48;border-radius:10px;padding:10px 14px;font:inherit;font-size:.95em}
+ button:active{transform:scale(.97)}
+ button.aan{background:#3a1620;border-color:#7a2333;color:#ffb3bf}
+ .groot{width:100%;padding:16px;font-size:1.15em;font-weight:600;border:0;border-radius:14px;background:var(--rood);color:#fff}
+ .groot.stop{background:#333a48}
+ .rij{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+ input[type=range]{accent-color:var(--rood);flex:1;min-width:120px}
+
+ /* hart */
+ #hartVak{position:relative;width:min(64vw,250px);aspect-ratio:100/92;margin:6px auto 0}
+ #hartVak svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+ #hartWrap,#rimpel{transform-box:view-box;transform-origin:50% 52%}
+ #hartWrap{transition:filter .8s,opacity .8s}
+ #hartWrap.rust{filter:grayscale(1);opacity:.35}
+ #rimpel{opacity:0}
+ #bpm{font-size:4em;font-weight:750;line-height:1;color:var(--rood);text-align:center;font-variant-numeric:tabular-nums;margin-top:4px}
+ #bpm small{font-size:.3em;color:var(--zacht);font-weight:500;margin-left:5px}
+ #kwaliteit{text-align:center;margin:6px 0 12px;min-height:1.3em}
+ .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center}
+ .stat{font-size:1.25em;font-variant-numeric:tabular-nums;font-weight:600}
+ #uitleg ol{margin:6px 0 0;padding-left:20px;line-height:1.5}
+ video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:0;top:0}
+
+ /* analyse */
+ .tegels{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+ .tegel{background:#12151b;border:1px solid var(--rand);border-radius:12px;padding:10px}
+ .tegel .naam{color:var(--zacht);font-size:.75em}
+ .tegel .waarde{font-size:1.4em;font-weight:650;font-variant-numeric:tabular-nums;margin:2px 0}
+ .tegel .waarde small{font-size:.55em;color:var(--zacht);font-weight:400;margin-left:3px}
+ .tegel .uitleg{color:var(--zacht);font-size:.7em;line-height:1.3}
+
+ /* ademen */
+ #ademVak{height:min(72vw,290px);display:flex;align-items:center;justify-content:center;position:relative}
+ #ademCirkel{width:min(62vw,250px);aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 40% 35%,#8fdcff,#2a6fd6 70%);box-shadow:0 0 50px #2a6fd655;transform:scale(.55)}
+ #ademTekst{position:absolute;font-size:1.35em;font-weight:650;text-shadow:0 1px 6px #000;text-align:center}
+ .balk{height:16px;background:#12151b;border-radius:8px;overflow:hidden;border:1px solid var(--rand);margin:6px 0 4px}
+ .balk div{height:100%;width:0;background:linear-gradient(90deg,var(--oranje),var(--groen));transition:width .8s}
+
+ /* logboek */
+ .item{display:grid;grid-template-columns:1fr auto;gap:4px 10px;padding:12px 0;border-bottom:1px solid var(--rand)}
+ .item:last-child{border-bottom:0}
+ .item .datum{font-weight:600}
+ .item .bpmGroot{font-size:1.4em;font-weight:700;color:var(--rood);text-align:right}
+ .item svg{grid-column:1/3;width:100%;height:36px}
+
+ nav{position:fixed;bottom:0;left:0;right:0;z-index:5;display:grid;grid-template-columns:repeat(4,1fr);background:rgba(20,23,30,.97);border-top:1px solid var(--rand);padding-bottom:env(safe-area-inset-bottom)}
+ nav button{background:none;border:0;border-radius:0;color:var(--zacht);padding:9px 0 10px;font-size:.75em;display:flex;flex-direction:column;align-items:center;gap:2px}
+ nav button span{font-size:1.45em}
+ nav button.actief{color:var(--tekst)}
+ #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#2b3140;color:#fff;padding:10px 16px;border-radius:12px;font-size:.9em;opacity:0;transition:opacity .3s;pointer-events:none;z-index:9;max-width:90vw;text-align:center}
+ #toast.toon{opacity:1}
+</style></head><body>
+<header><h1>❤️ Hartslag</h1><span id="pil">Niet gestart</span></header>
+
+<!-- ======================= METEN ======================= -->
+<div class="tab actief" id="tab-meten">
+ <div class="paneel">
+  <div id="hartVak">
+   <svg viewBox="0 0 100 92" aria-label="Kloppend hart">
+    <defs>
+     <radialGradient id="hg" cx="35%" cy="28%" r="85%">
+      <stop offset="0" stop-color="#ff9aa8"/><stop offset=".45" stop-color="#ff2d4b"/><stop offset="1" stop-color="#9c0b24"/>
+     </radialGradient>
+     <filter id="gloed" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="5"/></filter>
+     <path id="hartVorm" d="M50 88 C22 68 4 50 4 30 C4 15 15 5 28 5 C38 5 46 11 50 19 C54 11 62 5 72 5 C85 5 96 15 96 30 C96 50 78 68 50 88 Z"/>
+    </defs>
+    <g id="rimpel"><use href="#hartVorm" fill="none" stroke="#ff4d64" stroke-width="2.5"/></g>
+    <g id="hartWrap" class="rust">
+     <use href="#hartVorm" fill="#ff2d4b" filter="url(#gloed)" opacity=".55"/>
+     <use href="#hartVorm" fill="url(#hg)"/>
+     <path d="M22 16 C14 19 10 27 12 36" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="4" stroke-linecap="round"/>
+    </g>
+   </svg>
+  </div>
+  <div id="bpm">--<small>BPM</small></div>
+  <div id="kwaliteit" class="zacht klein">Tik op Start meting</div>
+  <button id="startKnop" class="groot">▶ Start meting</button>
+  <div class="rij" style="margin-top:10px;justify-content:center">
+   <button id="wisselKnop" hidden>📷 Andere camera</button>
+  </div>
+ </div>
+
+ <div class="paneel" id="uitleg">
+  <div class="label">Zo meet je</div>
+  <ol class="klein zacht">
+   <li>Tik op <b>Start meting</b> en sta de camera toe.</li>
+   <li>Leg je wijsvinger zacht over de <b>achterste camera én de flits</b>. Niet duwen.</li>
+   <li>Blijf stil zitten. Na ±5 seconden klopt het hart mee, na ±30 seconden is de analyse klaar.</li>
+   <li>Gaat de flits niet aan? Tik op <b>Andere camera</b>.</li>
+  </ol>
+ </div>
+
+ <div class="paneel">
+  <div class="label">Pulsgolf – elk wit bolletje is een hartslag</div>
+  <canvas id="golf" style="height:130px;margin-top:8px"></canvas>
+ </div>
+
+ <div class="paneel">
+  <div class="stats">
+   <div><div class="label">Laagste</div><div class="stat" id="min">--</div></div>
+   <div><div class="label">Gem.</div><div class="stat" id="gem">--</div></div>
+   <div><div class="label">Hoogste</div><div class="stat" id="max">--</div></div>
+   <div><div class="label">Slagen</div><div class="stat" id="aantal">0</div></div>
+  </div>
+ </div>
+
+ <div class="paneel">
+  <div class="label" style="margin-bottom:8px">Geluid en trillen</div>
+  <div class="rij">
+   <button id="geluidKnop">🔇 Hartgeluid uit</button>
+   <button id="trilKnop">📳 Trillen uit</button>
+  </div>
+  <div class="rij" style="margin-top:12px">
+   <span class="zacht">Volume</span>
+   <input type="range" id="volume" min="0" max="100" value="60">
+   <span id="volWaarde" class="zacht" style="width:3em;text-align:right">60%</span>
+  </div>
+ </div>
+ <p class="zacht klein" style="text-align:center">Geen medisch toestel: enkel om te experimenteren.</p>
+</div>
+
+<!-- ======================= ANALYSE ======================= -->
+<div class="tab" id="tab-analyse">
+ <div class="paneel">
+  <div class="label">Analyse van de laatste minuut</div>
+  <div class="tegels">
+   <div class="tegel"><div class="naam">Tijd tussen slagen</div><div class="waarde" id="tGemRR">--</div>
+    <div class="uitleg">Gemiddelde tijd van de ene slag tot de volgende.</div></div>
+   <div class="tegel"><div class="naam">RMSSD</div><div class="waarde" id="tRmssd">--</div>
+    <div class="uitleg">Variatie van slag tot slag. Meestal hoger in rust en ontspanning.</div></div>
+   <div class="tegel"><div class="naam">SDNN</div><div class="waarde" id="tSdnn">--</div>
+    <div class="uitleg">Totale schommeling van de tijd tussen slagen.</div></div>
+   <div class="tegel"><div class="naam">pNN50</div><div class="waarde" id="tPnn">--</div>
+    <div class="uitleg">Deel van de opeenvolgende slagen die meer dan 50 ms verschillen.</div></div>
+   <div class="tegel"><div class="naam">Ademritme</div><div class="waarde" id="tAdem">--</div>
+    <div class="uitleg">Geschat uit hoe je hartslag meegolft met je ademhaling.</div></div>
+   <div class="tegel"><div class="naam">Bruikbare slagen</div><div class="waarde" id="tKwal">--</div>
+    <div class="uitleg">Niet verstoord door beweging. Boven 90% is betrouwbaar.</div></div>
+  </div>
+ </div>
+ <div class="paneel">
+  <div class="label">Tijd tussen slagen (laatste 2 minuten)</div>
+  <canvas id="tacho" style="height:190px;margin-top:8px"></canvas>
+  <div class="zacht klein" style="margin-top:6px">Blauw = bruikbaar, oranje = verstoord. Een golvende lijn is normaal: dat is je ademhaling.</div>
+ </div>
+ <div class="paneel">
+  <div class="label">Poincaré-plot</div>
+  <canvas id="poincare" style="height:260px;margin-top:8px"></canvas>
+  <div class="zacht klein" style="margin-top:6px">Elke stip = één slag tegenover de volgende. Een bredere wolk = meer variatie.</div>
+ </div>
+ <div class="paneel">
+  <div class="label">BPM-verloop (laatste 3 minuten)</div>
+  <canvas id="trend" style="height:170px;margin-top:8px"></canvas>
+ </div>
+ <div class="paneel">
+  <div class="label" style="margin-bottom:8px">Instellingen en opslaan</div>
+  <div class="rij">
+   <span class="zacht">Kleurkanaal</span>
+   <select id="kanaal"><option value="1">Rood (standaard)</option><option value="2">Groen</option></select>
+  </div>
+  <div class="rij" style="margin-top:10px">
+   <button id="csvRuw">Ruwe meting (CSV)</button>
+   <button id="csvBpm">BPM (CSV)</button>
+   <button id="csvRR">Slagen (CSV)</button>
+  </div>
+ </div>
+</div>
+
+<!-- ======================= ADEMEN ======================= -->
+<div class="tab" id="tab-ademen">
+ <div class="paneel">
+  <div id="ademVak"><div id="ademCirkel"></div><div id="ademTekst">Klaar?</div></div>
+  <div class="rij" style="justify-content:center">
+   <button id="ademKnop" class="aan" style="background:var(--blauw);border:0;color:#fff;font-weight:600">▶ Start oefening</button>
+   <select id="ademTempo">
+    <option value="4">4 per min</option><option value="5">5 per min</option>
+    <option value="6" selected>6 per min</option>
+    <option value="7">7 per min</option><option value="8">8 per min</option>
+   </select>
+  </div>
+  <div id="ademTijd" class="zacht klein" style="text-align:center;margin-top:8px"></div>
+ </div>
+ <div class="paneel">
+  <div class="label">Hart volgt je ademritme</div>
+  <div class="balk"><div id="cohBalk"></div></div>
+  <div id="cohTekst" class="zacht klein">Start de oefening en hou je vinger op de camera.</div>
+ </div>
+ <div class="paneel zacht klein">Adem in als de cirkel groeit, uit als hij krimpt. Hou ondertussen je vinger op de camera:
+  de meting loopt gewoon door. Rustig ademen aan ongeveer 6 keer per minuut laat je hartslag vaak mooi meegolven.
+  Dat zie je in de balk hierboven en in de grafiek „Tijd tussen slagen” bij Analyse.</div>
+</div>
+
+<!-- ======================= LOGBOEK ======================= -->
+<div class="tab" id="tab-logboek">
+ <div class="paneel">
+  <div class="label">Opgeslagen metingen</div>
+  <div class="zacht klein" style="margin:4px 0 6px">Elke meting van minstens 30 seconden wordt hier bewaard als je op Stop tikt.</div>
+  <div id="lijst"></div>
+ </div>
+ <div class="rij" style="justify-content:center">
+  <button id="exportLog">Logboek opslaan (CSV)</button>
+  <button id="wisLog">Logboek wissen</button>
+ </div>
+</div>
+
+<nav>
+ <button data-tab="meten" class="actief"><span>❤️</span>Meten</button>
+ <button data-tab="analyse"><span>📊</span>Analyse</button>
+ <button data-tab="ademen"><span>🌬️</span>Ademen</button>
+ <button data-tab="logboek"><span>📒</span>Logboek</button>
+</nav>
+<video id="video" playsinline muted></video>
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const dpr = window.devicePixelRatio || 1;
+
+// ------------------------------------------------------------ instellingen
+let inst = {volume: 0.6, trillen: false};
+try { Object.assign(inst, JSON.parse(localStorage.getItem('hartslagInst') || '{}')); } catch(e) {}
+function bewaarInst(){ try { localStorage.setItem('hartslagInst', JSON.stringify(inst)); } catch(e) {} }
+
+function toast(t){ const el = $('toast'); el.textContent = t; el.classList.add('toon'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('toon'), 2600); }
+
+// ------------------------------------------------------------ tabbladen
+let huidigTab = 'meten';
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  huidigTab = b.dataset.tab;
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('actief', x === b));
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('actief', t.id === 'tab-' + huidigTab));
+  if (huidigTab === 'analyse') { tekenTacho(); tekenPoincare(); }
+  if (huidigTab === 'logboek') toonLogboek();
+  window.scrollTo(0, 0);
+});
+
+// ------------------------------------------------------------ toestand meting
+let data = [], bpmHist = [], huidigeBpm = null, laatsteBpmTijd = 0;
+let laatsteF = [], laatstePieken = [], tEindGlob = 0;
+let allePieken = [], rrLijst = [], hrv = null;
+let volgendeKlop = null, laatsteKlop = -1e9, rrNu = null;
+let meetStart = 0, actief = false;
+
+function resetMeting(){
+  data = []; bpmHist = []; huidigeBpm = null; laatsteBpmTijd = 0; laatsteF = []; laatstePieken = [];
+  allePieken = []; rrLijst = []; hrv = null; volgendeKlop = null; rrNu = null;
+  toonGetallen(null); toonHRV();
+}
+
+// ------------------------------------------------------------ camera
+const video = $('video');
+const klein = document.createElement('canvas'); klein.width = klein.height = 40;
+const kctx = klein.getContext('2d', {willReadFrequently: true});
+let stream = null, track = null, cams = [], camIndex = -1, laatsteTijd = -1, wakeLock = null, flitsOk = false;
+
+async function openCamera(){
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  const v = {width: {ideal: 320}, height: {ideal: 240}, frameRate: {ideal: 30}};
+  if (camIndex >= 0 && cams[camIndex]) v.deviceId = {exact: cams[camIndex].deviceId};
+  else v.facingMode = {ideal: 'environment'};
+  stream = await navigator.mediaDevices.getUserMedia({video: v, audio: false});
+  video.srcObject = stream;
+  await video.play();
+  track = stream.getVideoTracks()[0];
+  flitsOk = false;
+  try {
+    const cap = track.getCapabilities ? track.getCapabilities() : {};
+    if (cap.torch) { await track.applyConstraints({advanced: [{torch: true}]}); flitsOk = true; }
+  } catch(e) {}
+  if (!cams.length) {
+    const alle = await navigator.mediaDevices.enumerateDevices();
+    cams = alle.filter(d => d.kind === 'videoinput');
+  }
+  const id = track.getSettings().deviceId;
+  const i = cams.findIndex(c => c.deviceId === id);
+  if (i >= 0) camIndex = i;
+  laatsteTijd = -1;
+}
+
+async function startMeting(){
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Camera niet beschikbaar in deze browser.'); return; }
+  try { await openCamera(); }
+  catch(e) { toast('Geen toegang tot de camera: ' + e.message); return; }
+  try { wakeLock = await navigator.wakeLock.request('screen'); } catch(e) {}
+  resetMeting();
+  actief = true; meetStart = Date.now();
+  $('startKnop').textContent = '■ Stop meting'; $('startKnop').classList.add('stop');
+  $('wisselKnop').hidden = cams.length < 2;
+  $('uitleg').style.display = 'none';
+  volgendFrame();
+}
+
+function stopMeting(stil){
+  if (!actief) return;
+  actief = false;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+  try { if (wakeLock) wakeLock.release(); } catch(e) {}
+  wakeLock = null;
+  volgendeKlop = null;
+  $('hartWrap').classList.add('rust');
+  $('startKnop').textContent = '▶ Start meting'; $('startKnop').classList.remove('stop');
+  $('wisselKnop').hidden = true;
+  $('uitleg').style.display = '';
+  $('pil').textContent = 'Gestopt'; $('pil').className = '';
+  bewaarInLogboek(stil);
+}
+
+$('startKnop').onclick = () => actief ? stopMeting() : startMeting();
+$('wisselKnop').onclick = async () => {
+  if (!cams.length) return;
+  camIndex = (camIndex + 1) % cams.length;
+  try { await openCamera(); toast(flitsOk ? 'Camera gewisseld, flits aan' : 'Camera gewisseld, maar de flits gaat hier niet aan'); }
+  catch(e) { toast('Die camera lukt niet: ' + e.message); }
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden && actief) stopMeting(true); });
+
+function volgendFrame(){
+  if (!actief) return;
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(now => verwerkFrame(now));
+  else requestAnimationFrame(verwerkFrame);
+}
+
+function verwerkFrame(now){
+  if (!actief) return;
+  if (video.readyState >= 2 && video.videoWidth && video.currentTime !== laatsteTijd) {
+    laatsteTijd = video.currentTime;
+    const w = video.videoWidth, h = video.videoHeight, sw = w * 0.5, sh = h * 0.5;
+    kctx.drawImage(video, (w - sw) / 2, (h - sh) / 2, sw, sh, 0, 0, 40, 40);
+    const d = kctx.getImageData(0, 0, 40, 40).data;
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i+1]; b += d[i+2]; }
+    const n = d.length / 4; r /= n; g /= n; b /= n;
+    const vinger = r > 80 && g < r * 0.65 && b < r * 0.65;
+    data.push([now, r, g, vinger ? 1 : 0]);
+  }
+  volgendFrame();
+}
+
+// ------------------------------------------------------------ signaalverwerking
+function filter(arr){
+  const uit = []; let j = 0, som = 0;
+  for (let i = 0; i < arr.length; i++) {
+    som += arr[i][1];
+    while (arr[j][0] < arr[i][0] - 1000) { som -= arr[j][1]; j++; }
+    uit.push([arr[i][0], som / (i - j + 1) - arr[i][1]]);
+  }
+  return uit.map((p, i) => [p[0], (uit[Math.max(0, i-1)][1] + p[1] + uit[Math.min(uit.length-1, i+1)][1]) / 3]);
+}
+function mediaan(a){ const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m-1] + s[m]) / 2; }
+
+function analyse(){
+  if (!actief) return;
+  if (data.length < 30) { zetPil(false, 0); return; }
+  const kan = parseInt($('kanaal').value, 10);
+  const tEind = data[data.length - 1][0];
+  let s = data.length - 1;
+  while (s > 0 && data[s - 1][0] >= tEind - 15000) s--;
+  const venster = data.slice(s);
+  const tStart = venster[0][0];
+
+  const laatste3 = venster.filter(m => m[0] > tEind - 3000);
+  const vingerAandeel = laatste3.length ? laatste3.reduce((a, m) => a + m[3], 0) / laatste3.length : 0;
+
+  const f = filter(venster.map(m => [m[0], m[kan]])).filter(p => p[0] >= tStart + 1000);
+  if (f.length < 20) { zetKlop(null, []); zetPil(vingerAandeel >= 0.7, 0); return; }
+  const recent = f.filter(p => p[0] > tEind - 6000);
+  const std = Math.sqrt(recent.reduce((a, p) => a + p[1] * p[1], 0) / Math.max(1, recent.length));
+
+  const pieken = [], half = 250;
+  for (let i = 1; i < f.length - 1; i++) {
+    const t0 = f[i][0], v = f[i][1];
+    if (t0 > tEind - half) break;
+    if (t0 < f[0][0] + half || v <= 0.5 * std) continue;
+    let isMax = true;
+    for (let k = i - 1; k >= 0 && f[k][0] >= t0 - half; k--) if (f[k][1] > v) { isMax = false; break; }
+    if (isMax) for (let k = i + 1; k < f.length && f[k][0] <= t0 + half; k++) if (f[k][1] >= v) { isMax = false; break; }
+    if (!isMax) continue;
+    let t = t0;
+    const a = f[i-1][1], c = f[i+1][1], noemer = a - 2 * v + c;
+    if (noemer < 0) { const d = 0.5 * (a - c) / noemer; if (Math.abs(d) <= 1) t = t0 + d * (f[i+1][0] - f[i-1][0]) / 2; }
+    pieken.push({t, v});
+  }
+
+  if (vingerAandeel >= 0.7) {
+    for (const p of pieken) {
+      const laatste = allePieken[allePieken.length - 1];
+      if (p.t < tEind - 1000 && (laatste === undefined || p.t > laatste + 250)) allePieken.push(p.t);
+    }
+  }
+
+  const iv = [];
+  for (let i = 1; i < pieken.length; i++) {
+    if (pieken[i].t < tEind - 10000) continue;
+    const d = pieken[i].t - pieken[i-1].t;
+    if (d >= 333 && d <= 1500) iv.push(d);
+  }
+
+  let kwaliteit = '', goedAandeel = 0;
+  huidigeBpm = null;
+  if (vingerAandeel < 0.7) kwaliteit = 'Leg je vinger over de camera en de flits' + (flitsOk ? '' : ' (flits is uit: probeer Andere camera)');
+  else if (iv.length < 4) kwaliteit = 'Signaal opbouwen… blijf stil zitten';
+  else {
+    const med = mediaan(iv);
+    goedAandeel = iv.filter(d => Math.abs(d - med) < 0.25 * med).length / iv.length;
+    if (goedAandeel >= 0.6) {
+      huidigeBpm = 60000 / med;
+      kwaliteit = goedAandeel >= 0.85 ? '✔ Goed, stabiel signaal' : 'Signaal ok, maar wat onrustig';
+    } else kwaliteit = 'Onrustig signaal: beweeg niet en druk niet te hard';
+  }
+  $('kwaliteit').textContent = kwaliteit;
+  zetPil(vingerAandeel >= 0.7, huidigeBpm ? goedAandeel : 0);
+
+  if (huidigeBpm && tEind - laatsteBpmTijd >= 1000) { bpmHist.push([tEind, huidigeBpm]); laatsteBpmTijd = tEind; }
+  laatsteF = f; laatstePieken = pieken; tEindGlob = tEind;
+  zetKlop(huidigeBpm, pieken);
+  toonGetallen(huidigeBpm);
+}
+
+function zetPil(vinger, goed){
+  const p = $('pil');
+  if (!vinger) { p.textContent = 'Geen vinger'; p.className = 'let'; }
+  else if (!goed) { p.textContent = 'Meten…'; p.className = 'let'; }
+  else { p.textContent = goed >= 0.85 ? 'Goed signaal' : 'Signaal ok'; p.className = 'ok'; }
+}
+
+function toonGetallen(bpm){
+  $('bpm').innerHTML = (bpm ? Math.round(bpm) : '--') + '<small>BPM</small>';
+  $('aantal').textContent = allePieken.length;
+  if (bpmHist.length) {
+    const w = bpmHist.map(p => p[1]);
+    $('min').textContent = Math.round(Math.min(...w));
+    $('max').textContent = Math.round(Math.max(...w));
+    $('gem').textContent = Math.round(w.reduce((a, b) => a + b, 0) / w.length);
+  } else { $('min').textContent = $('gem').textContent = $('max').textContent = '--'; }
+}
+
+// ------------------------------------------------------------ kloppend hart
+// Volgende slag voorspellen uit de laatste gemeten slag + het huidige ritme.
+// De puls bereikt je vinger ±0,15 s na de echte hartslag: daarom 150 ms vroeger kloppen.
+function zetKlop(bpm, pieken){
+  $('hartWrap').classList.toggle('rust', !bpm);
+  if (!bpm || !pieken.length) { volgendeKlop = null; rrNu = null; return; }
+  rrNu = 60000 / bpm;
+  const nu = performance.now();
+  let kand = pieken[pieken.length - 1].t + rrNu - 150;
+  while (kand < nu - 30) kand += rrNu;
+  if (kand - laatsteKlop < 0.6 * rrNu) kand += rrNu;
+  volgendeKlop = kand;
+}
+
+function klop(rr){
+  const duur = Math.max(260, Math.min(700, rr * 0.75));
+  $('hartWrap').animate([
+    {transform: 'scale(1)'}, {transform: 'scale(1.17)', offset: .14}, {transform: 'scale(1.0)', offset: .32},
+    {transform: 'scale(1.08)', offset: .46}, {transform: 'scale(1)'}
+  ], {duration: duur, easing: 'ease-out'});
+  $('rimpel').animate([{transform: 'scale(1)', opacity: .7}, {transform: 'scale(1.55)', opacity: 0}],
+                      {duration: duur * 1.5, easing: 'ease-out'});
+  if (geluidAan) speelKlop(rr);
+  if (inst.trillen && navigator.vibrate) navigator.vibrate([35, Math.round(Math.min(280, Math.max(110, rr * 0.3))), 22]);
+}
+
+// ------------------------------------------------------------ hartgeluid
+let geluidAan = false, audio = null, master = null, ruis = null;
+$('volume').value = Math.round(inst.volume * 100);
+$('volWaarde').textContent = Math.round(inst.volume * 100) + '%';
+const gainVoor = v => v * v * 1.8;
+
+function startAudio(){
+  if (audio) { if (audio.state === 'suspended') audio.resume(); return; }
+  audio = new (window.AudioContext || window.webkitAudioContext)();
+  master = audio.createGain(); master.gain.value = gainVoor(inst.volume);
+  const comp = audio.createDynamicsCompressor();
+  master.connect(comp); comp.connect(audio.destination);
+  ruis = audio.createBuffer(1, audio.sampleRate * 0.3, audio.sampleRate);
+  const d = ruis.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+
+function bons(t, freq, duur, sterkte){
+  // gsm-speakers geven weinig bas: daarom ook een boventoon, zodat je de slag hoort
+  for (const [mul, deel] of [[1, 1], [2, 0.5], [3, 0.18]]) {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(freq * mul, t);
+    o.frequency.exponentialRampToValueAtTime(freq * mul * 0.55, t + duur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(sterkte * deel, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + duur);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t + duur + 0.02);
+  }
+  const n = audio.createBufferSource(); n.buffer = ruis;
+  const lp = audio.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 260;
+  const ng = audio.createGain();
+  ng.gain.setValueAtTime(sterkte * 0.6, t); ng.gain.exponentialRampToValueAtTime(0.0001, t + duur * 0.6);
+  n.connect(lp); lp.connect(ng); ng.connect(master); n.start(t); n.stop(t + duur);
+}
+
+function speelKlop(rr){
+  if (!audio) return;
+  const t = audio.currentTime + 0.01;
+  bons(t, 80, 0.17, 0.9);
+  bons(t + Math.min(0.30, Math.max(0.13, rr * 0.32 / 1000)), 100, 0.12, 0.55);
+}
+
+$('geluidKnop').onclick = () => {
+  geluidAan = !geluidAan;
+  if (geluidAan) { startAudio(); speelKlop(rrNu || 900); }
+  $('geluidKnop').textContent = geluidAan ? '🔊 Hartgeluid aan' : '🔇 Hartgeluid uit';
+  $('geluidKnop').classList.toggle('aan', geluidAan);
+};
+$('volume').oninput = e => {
+  inst.volume = e.target.value / 100;
+  $('volWaarde').textContent = e.target.value + '%';
+  if (master) master.gain.setTargetAtTime(gainVoor(inst.volume), audio.currentTime, 0.03);
+  bewaarInst();
+};
+function toonTril(){ $('trilKnop').textContent = inst.trillen ? '📳 Trillen aan' : '📳 Trillen uit'; $('trilKnop').classList.toggle('aan', inst.trillen); }
+$('trilKnop').onclick = () => {
+  inst.trillen = !inst.trillen; bewaarInst(); toonTril();
+  if (inst.trillen && navigator.vibrate) navigator.vibrate([35, 200, 22]);
+  if (inst.trillen && !navigator.vibrate) toast('Trillen wordt hier niet ondersteund');
+};
+toonTril();
+
+// ------------------------------------------------------------ hartritme-analyse
+function maakRRLijst(){
+  const uit = [];
+  for (let i = 1; i < allePieken.length; i++) {
+    const d = allePieken[i] - allePieken[i-1];
+    if (d >= 333 && d <= 1500) uit.push({t: allePieken[i], rr: d, i});
+  }
+  for (let k = 0; k < uit.length; k++) {
+    const med = mediaan(uit.slice(Math.max(0, k - 3), k + 4).map(x => x.rr));
+    uit[k].ok = Math.abs(uit[k].rr - med) < 0.2 * med;
+  }
+  return uit;
+}
+
+function spectrum(punten){
+  const fs = 4, t0 = punten[0].t, t1 = punten[punten.length - 1].t;
+  const N = Math.floor((t1 - t0) / 1000 * fs);
+  const x = []; let j = 0;
+  for (let k = 0; k < N; k++) {
+    const t = t0 + k * 1000 / fs;
+    while (j < punten.length - 2 && punten[j + 1].t < t) j++;
+    const a = punten[j], b = punten[j + 1];
+    const fr = Math.max(0, Math.min(1, (t - a.t) / (b.t - a.t)));
+    x.push(a.rr + fr * (b.rr - a.rr));
+  }
+  let sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (let k = 0; k < N; k++) { sx += k; sy += x[k]; sxx += k * k; sxy += k * x[k]; }
+  const helling = (N * sxy - sx * sy) / (N * sxx - sx * sx), snij = (sy - helling * sx) / N;
+  const y = x.map((v, k) => (v - (snij + helling * k)) * (0.5 - 0.5 * Math.cos(2 * Math.PI * k / (N - 1))));
+  const freqs = [], pw = [];
+  for (let fq = 0.04; fq <= 0.5001; fq += 0.005) {
+    let re = 0, im = 0;
+    for (let k = 0; k < N; k++) { const a = 2 * Math.PI * fq * k / fs; re += y[k] * Math.cos(a); im -= y[k] * Math.sin(a); }
+    freqs.push(fq); pw.push(re * re + im * im);
+  }
+  const totaal = pw.reduce((a, b) => a + b, 0) || 1;
+  let best = freqs.findIndex(fq => fq >= 0.1);
+  for (let k = best; k < pw.length; k++) if (pw[k] > pw[best]) best = k;
+  const band = (fc, bw) => { let s = 0; for (let k = 0; k < pw.length; k++) if (Math.abs(freqs[k] - fc) <= bw + 1e-9) s += pw[k]; return s / totaal; };
+  return {perMin: freqs[best] * 60, aandeel: band(freqs[best], 0.015), band};
+}
+
+function berekenHRV(){
+  if (!actief) return;
+  rrLijst = maakRRLijst();
+  if (rrLijst.length < 2) { hrv = null; toonHRV(); return; }
+  const tEind = rrLijst[rrLijst.length - 1].t;
+  const recent = rrLijst.filter(x => x.t > tEind - 60000);
+  const goed = recent.filter(x => x.ok);
+  const res = {kwaliteit: recent.length ? goed.length / recent.length : 0, n: goed.length};
+  if (goed.length >= 20) {
+    const w = goed.map(x => x.rr), gem = w.reduce((a, b) => a + b, 0) / w.length;
+    res.gemRR = gem;
+    res.sdnn = Math.sqrt(w.reduce((a, b) => a + (b - gem) ** 2, 0) / (w.length - 1));
+    const verschil = [];
+    for (let k = 1; k < recent.length; k++) {
+      const a = recent[k-1], b = recent[k];
+      if (a.ok && b.ok && b.i === a.i + 1) verschil.push(b.rr - a.rr);
+    }
+    if (verschil.length >= 10) {
+      res.rmssd = Math.sqrt(verschil.reduce((s, d) => s + d * d, 0) / verschil.length);
+      res.pnn50 = 100 * verschil.filter(d => Math.abs(d) > 50).length / verschil.length;
+    }
+    if (goed[goed.length - 1].t - goed[0].t >= 30000 && goed.length >= 25) res.spec = spectrum(goed);
+  }
+  hrv = res;
+  toonHRV();
+  if (huidigTab === 'analyse') { tekenTacho(); tekenPoincare(); }
+}
+
+function toonHRV(){
+  const zet = (id, v, eenheid) => $(id).innerHTML = v === undefined ? '--' : v + (eenheid ? '<small>' + eenheid + '</small>' : '');
+  if (!hrv) { ['tGemRR','tRmssd','tSdnn','tPnn','tAdem','tKwal'].forEach(id => zet(id)); updateCoherentie(); return; }
+  if (hrv.gemRR === undefined) {
+    ['tRmssd','tSdnn','tPnn','tAdem'].forEach(id => zet(id));
+    $('tGemRR').innerHTML = '<small>verzamelen… ' + hrv.n + '/20</small>';
+  } else {
+    zet('tGemRR', Math.round(hrv.gemRR), 'ms');
+    zet('tRmssd', hrv.rmssd !== undefined ? Math.round(hrv.rmssd) : undefined, 'ms');
+    zet('tSdnn', Math.round(hrv.sdnn), 'ms');
+    zet('tPnn', hrv.pnn50 !== undefined ? Math.round(hrv.pnn50) : undefined, '%');
+    if (!hrv.spec) $('tAdem').innerHTML = '<small>min. 30 s meten</small>';
+    else if (hrv.spec.aandeel < 0.2) $('tAdem').innerHTML = '<small>niet duidelijk</small>';
+    else zet('tAdem', hrv.spec.perMin.toFixed(1), '/min');
+  }
+  zet('tKwal', Math.round(hrv.kwaliteit * 100), '%');
+  updateCoherentie();
+}
+
+// ------------------------------------------------------------ grafieken
+function bereid(c){
+  const W = c.clientWidth, H = c.clientHeight;
+  if (!W || !H) return null;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#12151b'; g.fillRect(0, 0, W, H);
+  return {g, W, H};
+}
+function as(g, L, T, W, H, R, B, lo, hi, stap, eenheid){
+  g.font = '11px system-ui, sans-serif'; g.fillStyle = '#8b93a7'; g.strokeStyle = '#1f2430'; g.lineWidth = 1;
+  const Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  for (let v = Math.ceil(lo / stap) * stap; v <= hi; v += stap) {
+    g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(W - R, Y(v)); g.stroke();
+    g.fillText(v + (eenheid || ''), 4, Y(v) + 4);
+  }
+  return Y;
+}
+
+function tekenGolf(){
+  const b = bereid($('golf')); if (!b) return;
+  const {g, W, H} = b;
+  g.strokeStyle = '#1f2430'; g.lineWidth = 1;
+  for (let s = 1; s < 6; s++) { const x = s / 6 * W; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+  if (!laatsteF.length || !actief) return;
+  const venster = 6000, tBegin = tEindGlob - venster;
+  let max = 0.001;
+  for (const p of laatsteF) if (p[0] >= tBegin) max = Math.max(max, Math.abs(p[1]));
+  const X = t => (t - tBegin) / venster * W, Y = v => H / 2 - v / max * H * 0.42;
+  g.strokeStyle = '#ff4d64'; g.lineWidth = 2.5; g.lineJoin = 'round'; g.beginPath();
+  let eerste = true;
+  for (const p of laatsteF) {
+    if (p[0] < tBegin) continue;
+    if (eerste) { g.moveTo(X(p[0]), Y(p[1])); eerste = false; } else g.lineTo(X(p[0]), Y(p[1]));
+  }
+  g.stroke();
+  g.fillStyle = '#fff';
+  for (const p of laatstePieken) if (p.t >= tBegin) { g.beginPath(); g.arc(X(p.t), Y(p.v), 4.5, 0, Math.PI * 2); g.fill(); }
+}
+
+function tekenTrend(){
+  const b = bereid($('trend')); if (!b) return;
+  const {g, W, H} = b, L = 34, R = 8, T = 10, B = 20;
+  const tEind = tEindGlob, tBegin = tEind - 180000;
+  const punten = bpmHist.filter(p => p[0] >= tBegin);
+  let lo = 50, hi = 110;
+  if (punten.length) {
+    const w = punten.map(p => p[1]);
+    lo = Math.floor((Math.min(...w) - 8) / 10) * 10; hi = Math.ceil((Math.max(...w) + 8) / 10) * 10;
+    if (hi - lo < 30) { const m = (hi + lo) / 2; lo = m - 15; hi = m + 15; }
+  }
+  const X = t => L + (t - tBegin) / 180000 * (W - L - R);
+  const Y = as(g, L, T, W, H, R, B, lo, hi, (hi - lo) > 60 ? 20 : 10);
+  for (let m = 0; m <= 3; m++) g.fillText(m === 3 ? 'nu' : '-' + (3 - m) + 'm', X(tBegin + m * 60000) - (m === 3 ? 16 : 8), H - 5);
+  if (punten.length < 2) return;
+  g.strokeStyle = '#ff4d64'; g.lineWidth = 2.5; g.beginPath();
+  punten.forEach((p, i) => { if (i) g.lineTo(X(p[0]), Y(p[1])); else g.moveTo(X(p[0]), Y(p[1])); });
+  g.stroke();
+}
+
+function tekenTacho(){
+  const b = bereid($('tacho')); if (!b) return;
+  const {g, W, H} = b, L = 48, R = 8, T = 10, B = 20;
+  const tEind = rrLijst.length ? rrLijst[rrLijst.length - 1].t : 0, tBegin = tEind - 120000;
+  const punten = rrLijst.filter(p => p.t >= tBegin);
+  const goed = punten.filter(p => p.ok).map(p => p.rr);
+  let lo = 600, hi = 1100;
+  if (goed.length) {
+    lo = Math.floor((Math.min(...goed) - 40) / 50) * 50; hi = Math.ceil((Math.max(...goed) + 40) / 50) * 50;
+    if (hi - lo < 200) { const m = (hi + lo) / 2; lo = m - 100; hi = m + 100; }
+  }
+  const X = t => L + (t - tBegin) / 120000 * (W - L - R);
+  const Y = as(g, L, T, W, H, R, B, lo, hi, (hi - lo) > 400 ? 100 : 50, 'ms');
+  g.fillText('-2m', X(tBegin), H - 5); g.fillText('-1m', X(tBegin + 60000) - 8, H - 5); g.fillText('nu', X(tEind) - 14, H - 5);
+  if (!punten.length) { g.fillText('Nog geen slagen…', W / 2 - 45, H / 2); return; }
+  g.strokeStyle = '#5aa9ff'; g.lineWidth = 2; g.beginPath();
+  let vorige = null;
+  for (const p of punten) {
+    if (!p.ok) { vorige = null; continue; }
+    const y = Math.max(T, Math.min(H - B, Y(p.rr)));
+    if (vorige && p.i === vorige.i + 1) g.lineTo(X(p.t), y); else g.moveTo(X(p.t), y);
+    vorige = p;
+  }
+  g.stroke();
+  for (const p of punten) {
+    g.fillStyle = p.ok ? '#5aa9ff' : '#ffa24c';
+    g.beginPath(); g.arc(X(p.t), Math.max(T, Math.min(H - B, Y(p.rr))), p.ok ? 2.5 : 4, 0, Math.PI * 2); g.fill();
+  }
+}
+
+function tekenPoincare(){
+  const b = bereid($('poincare')); if (!b) return;
+  const {g, W, H} = b, M = 30;
+  const tEind = rrLijst.length ? rrLijst[rrLijst.length - 1].t : 0;
+  const paren = [];
+  for (let k = 1; k < rrLijst.length; k++) {
+    const a = rrLijst[k-1], c = rrLijst[k];
+    if (c.t >= tEind - 120000 && a.ok && c.ok && c.i === a.i + 1) paren.push([a.rr, c.rr]);
+  }
+  let lo = 600, hi = 1100;
+  if (paren.length) {
+    const w = paren.flat();
+    lo = Math.floor((Math.min(...w) - 50) / 50) * 50; hi = Math.ceil((Math.max(...w) + 50) / 50) * 50;
+    if (hi - lo < 200) { const m = (hi + lo) / 2; lo = m - 100; hi = m + 100; }
+  }
+  const zijde = Math.min(W, H) - M - 8, x0 = (W - zijde) / 2 + M / 2;
+  const P = v => x0 + (v - lo) / (hi - lo) * zijde;
+  const Q = v => H - M + 8 - (v - lo) / (hi - lo) * zijde;
+  g.strokeStyle = '#2a3040'; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(P(lo), Q(lo)); g.lineTo(P(hi), Q(hi)); g.stroke();
+  g.font = '11px system-ui, sans-serif'; g.fillStyle = '#8b93a7';
+  g.fillText(lo + ' ms', P(lo), H - 6); g.fillText(hi + ' ms', P(hi) - 44, H - 6);
+  g.save(); g.translate(x0 - 8, Q(lo)); g.rotate(-Math.PI / 2); g.fillText('volgende slag →', 0, 0); g.restore();
+  g.fillStyle = 'rgba(90,169,255,.75)';
+  for (const [a, c] of paren) { g.beginPath(); g.arc(P(a), Q(c), 3, 0, Math.PI * 2); g.fill(); }
+  if (!paren.length) { g.fillStyle = '#8b93a7'; g.fillText('Nog geen gegevens…', W / 2 - 50, H / 2); }
+}
+
+// ------------------------------------------------------------ ademhalingsoefening
+let ademActief = false, ademStart = 0;
+$('ademKnop').onclick = async () => {
+  ademActief = !ademActief; ademStart = performance.now();
+  $('ademKnop').textContent = ademActief ? '■ Stop oefening' : '▶ Start oefening';
+  if (ademActief && !actief) { await startMeting(); if (!actief) { ademActief = false; $('ademKnop').textContent = '▶ Start oefening'; } }
+  updateCoherentie();
+};
+$('ademTempo').onchange = () => { ademStart = performance.now(); updateCoherentie(); };
+
+function ademLus(nu){
+  if (!ademActief) { $('ademCirkel').style.transform = 'scale(.55)'; $('ademTekst').textContent = 'Klaar?'; $('ademTijd').textContent = ''; return; }
+  const per = 60000 / parseFloat($('ademTempo').value);
+  const fase = ((nu - ademStart) % per) / per;
+  let schaal, tekst, rest;
+  if (fase < 0.5) { schaal = 0.55 + 0.45 * (0.5 - 0.5 * Math.cos(Math.PI * fase * 2)); tekst = 'Adem in'; rest = (0.5 - fase) * per; }
+  else { schaal = 1 - 0.45 * (0.5 - 0.5 * Math.cos(Math.PI * (fase - 0.5) * 2)); tekst = 'Adem uit'; rest = (1 - fase) * per; }
+  $('ademCirkel').style.transform = 'scale(' + schaal.toFixed(3) + ')';
+  $('ademTekst').innerHTML = tekst + '<br><span style="font-size:.8em;opacity:.8">' + Math.ceil(rest / 1000) + '</span>';
+  const sec = Math.floor((nu - ademStart) / 1000);
+  $('ademTijd').textContent = 'bezig: ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0') + (huidigeBpm ? '  ·  ' + Math.round(huidigeBpm) + ' BPM' : '');
+}
+
+function updateCoherentie(){
+  if (!ademActief) { $('cohBalk').style.width = '0'; $('cohTekst').textContent = 'Start de oefening en hou je vinger op de camera.'; return; }
+  if (!hrv || !hrv.spec) { $('cohBalk').style.width = '0'; $('cohTekst').textContent = 'Even meten… (minstens 30 seconden, vinger op de camera)'; return; }
+  const tempo = parseFloat($('ademTempo').value) / 60;
+  const pct = Math.round(Math.min(1, hrv.spec.band(tempo, 0.015)) * 100);
+  $('cohBalk').style.width = pct + '%';
+  const uitleg = pct >= 60 ? 'Mooi: je hartslag golft duidelijk mee met je ademhaling.'
+               : pct >= 30 ? 'Je hart begint mee te golven. Adem rustig en diep verder.'
+               : 'Nog weinig samenhang. Volg de cirkel rustig, zonder te forceren.';
+  $('cohTekst').textContent = pct + '% van de schommeling in je hartslag zit op jouw ademtempo. ' + uitleg;
+}
+
+// ------------------------------------------------------------ logboek
+function leesLog(){ try { return JSON.parse(localStorage.getItem('hartslagLogboek') || '[]'); } catch(e) { return []; } }
+function schrijfLog(l){ try { localStorage.setItem('hartslagLogboek', JSON.stringify(l)); return true; } catch(e) { return false; } }
+
+function bewaarInLogboek(stil){
+  const duur = (Date.now() - meetStart) / 1000;
+  if (duur < 30 || bpmHist.length < 10) { if (!stil) toast('Meting te kort om te bewaren (minstens 30 s met signaal)'); return; }
+  const w = bpmHist.map(p => p[1]);
+  const curve = [];
+  for (let k = 0; k < bpmHist.length; k += 5) curve.push(Math.round(bpmHist[k][1]));
+  const item = {
+    datum: meetStart, duur: Math.round(duur),
+    gem: Math.round(w.reduce((a, b) => a + b, 0) / w.length), min: Math.round(Math.min(...w)), max: Math.round(Math.max(...w)),
+    rmssd: hrv && hrv.rmssd !== undefined ? Math.round(hrv.rmssd) : null,
+    sdnn: hrv && hrv.sdnn !== undefined ? Math.round(hrv.sdnn) : null,
+    adem: hrv && hrv.spec && hrv.spec.aandeel >= 0.2 ? Math.round(hrv.spec.perMin * 10) / 10 : null,
+    oefening: ademActief, curve: curve.slice(0, 400)
+  };
+  const l = leesLog(); l.unshift(item);
+  if (schrijfLog(l.slice(0, 500))) toast('Meting bewaard in je logboek 📒');
+}
+
+function sparkline(c){
+  if (!c || c.length < 2) return '';
+  const lo = Math.min(...c) - 2, hi = Math.max(...c) + 2;
+  const pts = c.map((v, i) => (i / (c.length - 1) * 300).toFixed(1) + ',' + (34 - (v - lo) / (hi - lo) * 32).toFixed(1)).join(' ');
+  return '<svg viewBox="0 0 300 36" preserveAspectRatio="none"><polyline points="' + pts + '" fill="none" stroke="#ff4d64" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>';
+}
+
+function toonLogboek(){
+  const l = leesLog();
+  if (!l.length) { $('lijst').innerHTML = '<p class="zacht klein">Nog geen metingen bewaard.</p>'; return; }
+  $('lijst').innerHTML = l.map(it => {
+    const d = new Date(it.datum);
+    const datum = d.toLocaleDateString('nl-BE', {weekday: 'short', day: 'numeric', month: 'short'}) + ' · ' + d.toLocaleTimeString('nl-BE', {hour: '2-digit', minute: '2-digit'});
+    const extra = [Math.floor(it.duur / 60) + ':' + String(it.duur % 60).padStart(2, '0') + ' min',
+                   it.min + '–' + it.max + ' BPM',
+                   it.rmssd !== null ? 'RMSSD ' + it.rmssd + ' ms' : null,
+                   it.adem !== null ? 'adem ' + it.adem + '/min' : null,
+                   it.oefening ? '🌬️ oefening' : null].filter(Boolean).join(' · ');
+    return '<div class="item"><div><div class="datum">' + datum + '</div><div class="zacht klein">' + extra + '</div></div>' +
+           '<div class="bpmGroot">' + it.gem + '<span class="zacht" style="font-size:.5em"> gem</span></div>' + sparkline(it.curve) + '</div>';
+  }).join('');
+}
+
+$('wisLog').onclick = () => { if (confirm('Alle opgeslagen metingen wissen? Dit kan niet ongedaan gemaakt worden.')) { schrijfLog([]); toonLogboek(); } };
+
+// ------------------------------------------------------------ opslaan als CSV
+function download(naam, rijen){
+  const blob = new Blob(['\ufeff' + rijen.join('\r\n')], {type: 'text/csv;charset=utf-8'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = naam;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+const komma = x => String(x).replace('.', ',');
+const stempel = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + '_' + String(d.getHours()).padStart(2, '0') + '-' + String(d.getMinutes()).padStart(2, '0'); };
+$('csvRuw').onclick = () => {
+  if (!data.length) return toast('Nog geen metingen.');
+  const t0 = data[0][0], rijen = ['tijd_s;rood;groen;vinger'];
+  for (const m of data) rijen.push([komma(((m[0] - t0) / 1000).toFixed(3)), komma(m[1].toFixed(3)), komma(m[2].toFixed(3)), m[3]].join(';'));
+  download('hartslag_ruw_' + stempel() + '.csv', rijen);
+};
+$('csvBpm').onclick = () => {
+  if (!bpmHist.length) return toast('Nog geen BPM-waarden.');
+  const t0 = data.length ? data[0][0] : bpmHist[0][0], rijen = ['tijd_s;bpm'];
+  for (const p of bpmHist) rijen.push(komma(((p[0] - t0) / 1000).toFixed(1)) + ';' + komma(p[1].toFixed(1)));
+  download('hartslag_bpm_' + stempel() + '.csv', rijen);
+};
+$('csvRR').onclick = () => {
+  if (!rrLijst.length) return toast('Nog geen slagen.');
+  const t0 = data.length ? data[0][0] : rrLijst[0].t, rijen = ['tijd_s;tijd_tussen_slagen_ms;bruikbaar'];
+  for (const p of rrLijst) rijen.push(komma(((p.t - t0) / 1000).toFixed(3)) + ';' + komma(p.rr.toFixed(1)) + ';' + (p.ok ? 'ja' : 'nee'));
+  download('hartslag_slagen_' + stempel() + '.csv', rijen);
+};
+$('exportLog').onclick = () => {
+  const l = leesLog(); if (!l.length) return toast('Logboek is leeg.');
+  const rijen = ['datum;duur_s;gem_bpm;min_bpm;max_bpm;rmssd_ms;sdnn_ms;ademritme_per_min;oefening'];
+  for (const it of l) rijen.push([new Date(it.datum).toLocaleString('nl-BE'), it.duur, it.gem, it.min, it.max, it.rmssd ?? '', it.sdnn ?? '', it.adem !== null ? komma(it.adem) : '', it.oefening ? 'ja' : 'nee'].join(';'));
+  download('hartslag_logboek_' + stempel() + '.csv', rijen);
+};
+
+// ------------------------------------------------------------ starten
+toonHRV();
+setInterval(analyse, 200);
+setInterval(berekenHRV, 1000);
+let laatsteTrendTeken = 0;
+(function lus(){
+  const nu = performance.now();
+  if (actief && volgendeKlop !== null && rrNu && nu >= volgendeKlop) { klop(rrNu); laatsteKlop = nu; volgendeKlop += rrNu; }
+  if (huidigTab === 'meten') tekenGolf();
+  if (huidigTab === 'analyse' && nu - laatsteTrendTeken > 500) { tekenTrend(); laatsteTrendTeken = nu; }
+  ademLus(nu);
+  requestAnimationFrame(lus);
+})();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body></html>
