@@ -1,5 +1,5 @@
 // Zorgt dat de app ook zonder internet opent.
-const VERSIE = 'hartslag-v1';
+const VERSIE = 'hartslag-v2';
 const BESTANDEN = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 
 self.addEventListener('install', e => {

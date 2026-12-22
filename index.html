@@ -30,6 +30,8 @@
  .groot.stop{background:#333a48}
  .rij{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
  input[type=range]{accent-color:var(--rood);flex:1;min-width:120px}
+ .bron{display:flex;gap:8px;margin:0 0 10px}
+ .bron button{flex:1}
 
  /* hart */
  #hartVak{position:relative;width:min(64vw,250px);aspect-ratio:100/92;margin:6px auto 0}
@@ -99,6 +101,10 @@
   </div>
   <div id="bpm">--<small>BPM</small></div>
   <div id="kwaliteit" class="zacht klein">Tik op Start meting</div>
+  <div class="bron">
+   <button id="bronCam">📷 Camera</button>
+   <button id="bronH10">🫀 Polar H10</button>
+  </div>
   <button id="startKnop" class="groot">▶ Start meting</button>
   <div class="rij" style="margin-top:10px;justify-content:center">
    <button id="wisselKnop" hidden>📷 Andere camera</button>
@@ -107,7 +113,14 @@
 
  <div class="paneel" id="uitleg">
   <div class="label">Zo meet je</div>
-  <ol class="klein zacht">
+  <ol class="klein zacht" id="uitlegH10" hidden>
+   <li>Maak de elektroden nat (de ribbels aan de binnenkant van de band).</li>
+   <li>Doe de band om, net onder je borst, en klik de H10 erop.</li>
+   <li>Zet Bluetooth aan, tik op <b>Verbind Polar H10</b> en kies je band in de lijst („Polar H10 …”).</li>
+   <li>Zie je hem niet? Sluit eerst andere apps die met de band verbonden zijn (Polar Flow, Strava…).</li>
+   <li>Werkt ook op je pc: open deze app in Chrome op een pc met Bluetooth.</li>
+  </ol>
+  <ol class="klein zacht" id="uitlegCam">
    <li>Tik op <b>Start meting</b> en sta de camera toe.</li>
    <li>Leg je wijsvinger zacht over de <b>achterste camera én de flits</b>. Niet duwen.</li>
    <li>Blijf stil zitten. Na ±5 seconden klopt het hart mee, na ±30 seconden is de analyse klaar.</li>
@@ -116,7 +129,7 @@
  </div>
 
  <div class="paneel">
-  <div class="label">Pulsgolf – elk wit bolletje is een hartslag</div>
+  <div class="label" id="golfLabel">Pulsgolf – elk wit bolletje is een hartslag</div>
   <canvas id="golf" style="height:130px;margin-top:8px"></canvas>
  </div>
 
@@ -312,6 +325,7 @@ async function startMeting(){
   $('startKnop').textContent = '■ Stop meting'; $('startKnop').classList.add('stop');
   $('wisselKnop').hidden = cams.length < 2;
   $('uitleg').style.display = 'none';
+  toonBron();
   volgendFrame();
 }
 
@@ -323,22 +337,203 @@ function stopMeting(stil){
   try { if (wakeLock) wakeLock.release(); } catch(e) {}
   wakeLock = null;
   volgendeKlop = null;
+  if (h10.device) { try { h10.device.gatt.disconnect(); } catch(e) {} }
   $('hartWrap').classList.add('rust');
-  $('startKnop').textContent = '▶ Start meting'; $('startKnop').classList.remove('stop');
+  $('startKnop').classList.remove('stop');
   $('wisselKnop').hidden = true;
   $('uitleg').style.display = '';
   $('pil').textContent = 'Gestopt'; $('pil').className = '';
+  toonBron();
   bewaarInLogboek(stil);
 }
 
-$('startKnop').onclick = () => actief ? stopMeting() : startMeting();
+function start(){ return bron === 'h10' ? startH10() : startMeting(); }
+$('startKnop').onclick = () => actief ? stopMeting() : start();
+
+// ------------------------------------------------------------ bron kiezen: camera of Polar H10
+let bron = inst.bron === 'h10' ? 'h10' : 'camera';
+function toonBron(){
+  $('bronCam').classList.toggle('aan', bron === 'camera');
+  $('bronH10').classList.toggle('aan', bron === 'h10');
+  $('bronCam').disabled = $('bronH10').disabled = actief;
+  $('uitlegCam').hidden = bron !== 'camera';
+  $('uitlegH10').hidden = bron !== 'h10';
+  $('golfLabel').textContent = bron === 'h10' ? 'ECG – je echte hartgolf, elk wit bolletje is een slag' : 'Pulsgolf – elk wit bolletje is een hartslag';
+  if (!actief) {
+    $('startKnop').textContent = bron === 'h10' ? '🔗 Verbind Polar H10' : '▶ Start meting';
+    $('kwaliteit').textContent = bron === 'h10'
+      ? (navigator.bluetooth ? 'Doe de band om en tik op Verbind' : 'Bluetooth werkt hier niet: gebruik Chrome op Android of op je pc')
+      : 'Tik op Start meting';
+  }
+}
+function kiesBron(b){ if (actief) return; bron = b; inst.bron = b; bewaarInst(); toonBron(); }
+$('bronCam').onclick = () => kiesBron('camera');
+$('bronH10').onclick = () => kiesBron('h10');
+
+// ------------------------------------------------------------ Polar H10 via Bluetooth
+const PMD_SERVICE = 'fb005c80-02e7-f387-1cad-8acd2d8df0c8';
+const PMD_CONTROL = 'fb005c81-02e7-f387-1cad-8acd2d8df0c8';
+const PMD_DATA    = 'fb005c82-02e7-f387-1cad-8acd2d8df0c8';
+const ECG_STAP = 1000 / 130;   // de H10 meet ECG 130 keer per seconde
+function nieuweH10(){ return {device: null, ecg: [], rPieken: [], ecgLaatste: null, rTot: 0, laatsteBeat: null, contact: null, batterij: null, hrWaarde: null, ecgOk: false, naam: ''}; }
+let h10 = nieuweH10();
+
+async function startH10(){
+  if (!navigator.bluetooth) { toast('Bluetooth werkt hier niet. Gebruik Chrome op Android of op je pc.'); return; }
+  let device;
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{namePrefix: 'Polar'}, {services: ['heart_rate']}],
+      optionalServices: ['heart_rate', 'battery_service', PMD_SERVICE]
+    });
+  } catch(e) { if (e.name !== 'NotFoundError') toast('Verbinden mislukt: ' + e.message); return; }
+  $('kwaliteit').textContent = 'Verbinden met ' + (device.name || 'de band') + '…';
+  try {
+    const server = await device.gatt.connect();
+    resetMeting();
+    h10 = nieuweH10(); h10.device = device; h10.naam = device.name || 'Hartslagband';
+    device.addEventListener('gattserverdisconnected', () => {
+      if (actief && bron === 'h10' && h10.device === device) { toast('Verbinding met de band verbroken'); stopMeting(); }
+    });
+    const hrs = await server.getPrimaryService('heart_rate');
+    const hrc = await hrs.getCharacteristic('heart_rate_measurement');
+    hrc.addEventListener('characteristicvaluechanged', e => hrBericht(e.target.value));
+    await hrc.startNotifications();
+    try {
+      const bs = await server.getPrimaryService('battery_service');
+      h10.batterij = (await (await bs.getCharacteristic('battery_level')).readValue()).getUint8(0);
+    } catch(e) {}
+    startEcg(server);
+  } catch(e) {
+    toast('Verbinden mislukt: ' + e.message);
+    try { device.gatt.disconnect(); } catch(_) {}
+    toonBron(); return;
+  }
+  try { wakeLock = await navigator.wakeLock.request('screen'); } catch(e) {}
+  actief = true; meetStart = Date.now();
+  $('startKnop').textContent = '■ Stop meting'; $('startKnop').classList.add('stop');
+  $('uitleg').style.display = 'none';
+  toonBron();
+}
+
+async function startEcg(server){
+  // Live ECG via Polars eigen meetdienst. Lukt dat niet (bv. een andere band), dan werkt de rest gewoon.
+  try {
+    const s = await server.getPrimaryService(PMD_SERVICE);
+    const ctrl = await s.getCharacteristic(PMD_CONTROL);
+    const dat = await s.getCharacteristic(PMD_DATA);
+    try { await ctrl.startNotifications(); } catch(e) {}
+    dat.addEventListener('characteristicvaluechanged', e => ecgBericht(e.target.value));
+    await dat.startNotifications();
+    // start ECG: type 0 (ECG), 130 Hz, 14 bit
+    const cmd = new Uint8Array([0x02, 0x00, 0x00, 0x01, 0x82, 0x00, 0x01, 0x01, 0x0E, 0x00]);
+    if (ctrl.writeValueWithResponse) await ctrl.writeValueWithResponse(cmd); else await ctrl.writeValue(cmd);
+  } catch(e) { h10.ecgOk = false; console.log('ECG niet beschikbaar:', e); }
+}
+
+function hrBericht(dv){
+  const nu = performance.now();
+  const vlag = dv.getUint8(0); let i = 1;
+  const hr = (vlag & 1) ? dv.getUint16(i, true) : dv.getUint8(i); i += (vlag & 1) ? 2 : 1;
+  h10.contact = (vlag & 4) ? !!(vlag & 2) : null;
+  if (vlag & 8) i += 2;
+  const rrs = [];
+  if (vlag & 16) for (; i + 1 < dv.byteLength; i += 2) rrs.push(dv.getUint16(i, true) / 1024 * 1000);
+  h10.hrWaarde = hr;
+  if (!actief || !rrs.length) return;
+  // De laatste slag in het bericht valt ongeveer nu; de tijden ertussen zijn exact.
+  const tijden = []; let t = nu;
+  for (let k = rrs.length - 1; k >= 0; k--) { tijden.unshift(t); t -= rrs[k]; }
+  for (let k = 0; k < rrs.length; k++) {
+    const vorige = allePieken[allePieken.length - 1];
+    const verwacht = vorige === undefined ? null : vorige + rrs[k];
+    allePieken.push(verwacht !== null && Math.abs(verwacht - tijden[k]) < 1500 ? verwacht : tijden[k]);
+  }
+  h10.laatsteBeat = allePieken[allePieken.length - 1];
+}
+
+function ecgBericht(dv){
+  if (dv.byteLength < 13 || dv.getUint8(0) !== 0x00 || dv.getUint8(9) !== 0x00) return;
+  const nu = performance.now(), n = Math.floor((dv.byteLength - 10) / 3);
+  let t0 = nu - (n - 1) * ECG_STAP;
+  if (h10.ecgLaatste !== null && Math.abs(h10.ecgLaatste + ECG_STAP - t0) < 250) t0 = h10.ecgLaatste + ECG_STAP;
+  for (let k = 0; k < n; k++) {
+    const o = 10 + 3 * k;
+    let v = dv.getUint8(o) | (dv.getUint8(o + 1) << 8) | (dv.getUint8(o + 2) << 16);
+    if (v & 0x800000) v -= 0x1000000;
+    h10.ecg.push([t0 + k * ECG_STAP, v]);
+  }
+  h10.ecgLaatste = t0 + (n - 1) * ECG_STAP;
+  h10.ecgOk = true;
+  while (h10.ecg.length && h10.ecg[0][0] < h10.ecgLaatste - 12000) h10.ecg.shift();
+  zoekRPieken();
+}
+
+// R-top (de grote piek van elke hartslag) zoeken in de ECG
+function zoekRPieken(){
+  const e = h10.ecg; if (e.length < 200) return;
+  const tEind = e[e.length - 1][0];
+  let s = e.length - 1; while (s > 0 && e[s - 1][0] >= tEind - 3000) s--;
+  const basis = mediaan(e.slice(s).map(p => p[1]));
+  let maxAbs = 1; for (let i = s; i < e.length; i++) maxAbs = Math.max(maxAbs, Math.abs(e[i][1] - basis));
+  h10.basis = basis; h10.schaal = maxAbs;
+  const drempel = 0.5 * maxAbs, half = 15;
+  for (let i = half; i < e.length - half; i++) {
+    const t = e[i][0];
+    if (t <= h10.rTot) continue;
+    if (t > tEind - 130) break;
+    const a = Math.abs(e[i][1] - basis);
+    if (a < drempel) continue;
+    let isMax = true;
+    for (let k = i - half; k <= i + half; k++) if (k !== i && Math.abs(e[k][1] - basis) > a) { isMax = false; break; }
+    const vorige = h10.rPieken[h10.rPieken.length - 1];
+    if (isMax && (!vorige || t - vorige.t > 250)) h10.rPieken.push({t, v: e[i][1]});
+  }
+  h10.rTot = tEind - 130;
+  while (h10.rPieken.length && h10.rPieken[0].t < tEind - 15000) h10.rPieken.shift();
+}
+
+function analyseH10(){
+  if (!actief) return;
+  const nu = performance.now();
+  const rr = [];
+  for (let i = allePieken.length - 1; i > 0 && rr.length < 8; i--) {
+    const d = allePieken[i] - allePieken[i - 1];
+    if (d >= 250 && d <= 2000) rr.push(d);
+  }
+  const vers = h10.laatsteBeat !== null && nu - h10.laatsteBeat < 5000;
+  huidigeBpm = vers && h10.contact !== false ? (rr.length >= 3 ? 60000 / mediaan(rr) : h10.hrWaarde || null) : null;
+  let kw;
+  if (h10.contact === false) kw = 'Geen huidcontact: maak de elektroden van de band wat natter';
+  else if (!vers) kw = 'Verbonden met ' + h10.naam + '. Wachten op je hartslag…';
+  else kw = '✔ ' + h10.naam + (h10.batterij != null ? ' · batterij ' + h10.batterij + '%' : '') + (h10.ecgOk ? ' · ECG live' : '');
+  $('kwaliteit').textContent = kw;
+  const p = $('pil');
+  if (huidigeBpm) { p.textContent = 'H10 verbonden'; p.className = 'ok'; }
+  else { p.textContent = h10.contact === false ? 'Geen contact' : 'Wachten…'; p.className = 'let'; }
+  if (huidigeBpm && nu - laatsteBpmTijd >= 1000) { bpmHist.push([nu, huidigeBpm]); laatsteBpmTijd = nu; }
+  tEindGlob = nu;
+  // Kloppend hart: met ECG weten we exact wanneer je hart sloeg; zonder ECG volgen we het ritme van de band.
+  $('hartWrap').classList.toggle('rust', !huidigeBpm);
+  const r = h10.rPieken[h10.rPieken.length - 1];
+  const anker = h10.ecgOk && r && nu - r.t < 3000 ? r.t : h10.laatsteBeat;
+  if (!huidigeBpm || anker === null) { volgendeKlop = null; rrNu = null; }
+  else {
+    rrNu = 60000 / huidigeBpm;
+    let kand = anker + rrNu;
+    while (kand < nu - 30) kand += rrNu;
+    if (kand - laatsteKlop < 0.6 * rrNu) kand += rrNu;
+    volgendeKlop = kand;
+  }
+  toonGetallen(huidigeBpm);
+}
 $('wisselKnop').onclick = async () => {
   if (!cams.length) return;
   camIndex = (camIndex + 1) % cams.length;
   try { await openCamera(); toast(flitsOk ? 'Camera gewisseld, flits aan' : 'Camera gewisseld, maar de flits gaat hier niet aan'); }
   catch(e) { toast('Die camera lukt niet: ' + e.message); }
 };
-document.addEventListener('visibilitychange', () => { if (document.hidden && actief) stopMeting(true); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && actief && bron === 'camera') stopMeting(true); });
 
 function volgendFrame(){
   if (!actief) return;
@@ -376,6 +571,7 @@ function mediaan(a){ const s = [...a].sort((x, y) => x - y); const m = s.length 
 
 function analyse(){
   if (!actief) return;
+  if (bron === 'h10') { analyseH10(); return; }
   if (data.length < 30) { zetPil(false, 0); return; }
   const kan = parseInt($('kanaal').value, 10);
   const tEind = data[data.length - 1][0];
@@ -554,7 +750,7 @@ function maakRRLijst(){
   const uit = [];
   for (let i = 1; i < allePieken.length; i++) {
     const d = allePieken[i] - allePieken[i-1];
-    if (d >= 333 && d <= 1500) uit.push({t: allePieken[i], rr: d, i});
+    if (d >= (bron === 'h10' ? 250 : 333) && d <= (bron === 'h10' ? 2000 : 1500)) uit.push({t: allePieken[i], rr: d, i});
   }
   for (let k = 0; k < uit.length; k++) {
     const med = mediaan(uit.slice(Math.max(0, k - 3), k + 4).map(x => x.rr));
@@ -657,9 +853,37 @@ function as(g, L, T, W, H, R, B, lo, hi, stap, eenheid){
   return Y;
 }
 
+function tekenECG(g, W, H){
+  const nu = performance.now(), venster = 5000;
+  // het beeld loopt ±0,6 s achter, zodat de lijn vloeiend doorschuift tussen de Bluetooth-pakketjes
+  const tEind = Math.min(nu - 600, h10.ecgLaatste ?? 0), tBegin = tEind - venster;
+  g.strokeStyle = '#1f2430'; g.lineWidth = 1;
+  for (let s = 1; s < 25; s++) { const x = s / 25 * W; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+  for (let s = 1; s < 5; s++) { const y = s / 5 * H; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+  if (!actief) return;
+  if (!h10.ecgOk) {
+    g.fillStyle = '#8b93a7'; g.font = '12px system-ui, sans-serif';
+    g.fillText(h10.device ? 'Geen ECG van deze band: alleen hartslag' : 'Nog niet verbonden', 10, H / 2);
+    return;
+  }
+  const basis = h10.basis || 0, schaal = (h10.schaal || 1000) * 1.15;
+  const X = t => (t - tBegin) / venster * W, Y = v => H * 0.5 - (v - basis) / schaal * H * 0.46;
+  g.strokeStyle = '#ff4d64'; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
+  let eerste = true;
+  for (const p of h10.ecg) {
+    if (p[0] < tBegin) continue;
+    if (p[0] > tEind) break;
+    if (eerste) { g.moveTo(X(p[0]), Y(p[1])); eerste = false; } else g.lineTo(X(p[0]), Y(p[1]));
+  }
+  g.stroke();
+  g.fillStyle = '#fff';
+  for (const r of h10.rPieken) if (r.t >= tBegin && r.t <= tEind) { g.beginPath(); g.arc(X(r.t), Y(r.v), 4, 0, Math.PI * 2); g.fill(); }
+}
+
 function tekenGolf(){
   const b = bereid($('golf')); if (!b) return;
   const {g, W, H} = b;
+  if (bron === 'h10') { tekenECG(g, W, H); return; }
   g.strokeStyle = '#1f2430'; g.lineWidth = 1;
   for (let s = 1; s < 6; s++) { const x = s / 6 * W; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
   if (!laatsteF.length || !actief) return;
@@ -761,7 +985,7 @@ let ademActief = false, ademStart = 0;
 $('ademKnop').onclick = async () => {
   ademActief = !ademActief; ademStart = performance.now();
   $('ademKnop').textContent = ademActief ? '■ Stop oefening' : '▶ Start oefening';
-  if (ademActief && !actief) { await startMeting(); if (!actief) { ademActief = false; $('ademKnop').textContent = '▶ Start oefening'; } }
+  if (ademActief && !actief) { await start(); if (!actief) { ademActief = false; $('ademKnop').textContent = '▶ Start oefening'; } }
   updateCoherentie();
 };
 $('ademTempo').onchange = () => { ademStart = performance.now(); updateCoherentie(); };
@@ -807,7 +1031,7 @@ function bewaarInLogboek(stil){
     rmssd: hrv && hrv.rmssd !== undefined ? Math.round(hrv.rmssd) : null,
     sdnn: hrv && hrv.sdnn !== undefined ? Math.round(hrv.sdnn) : null,
     adem: hrv && hrv.spec && hrv.spec.aandeel >= 0.2 ? Math.round(hrv.spec.perMin * 10) / 10 : null,
-    oefening: ademActief, curve: curve.slice(0, 400)
+    oefening: ademActief, bron, curve: curve.slice(0, 400)
   };
   const l = leesLog(); l.unshift(item);
   if (schrijfLog(l.slice(0, 500))) toast('Meting bewaard in je logboek 📒');
@@ -830,7 +1054,8 @@ function toonLogboek(){
                    it.min + '–' + it.max + ' BPM',
                    it.rmssd !== null ? 'RMSSD ' + it.rmssd + ' ms' : null,
                    it.adem !== null ? 'adem ' + it.adem + '/min' : null,
-                   it.oefening ? '🌬️ oefening' : null].filter(Boolean).join(' · ');
+                   it.oefening ? '🌬️ oefening' : null,
+                   it.bron === 'h10' ? '🫀 H10' : null].filter(Boolean).join(' · ');
     return '<div class="item"><div><div class="datum">' + datum + '</div><div class="zacht klein">' + extra + '</div></div>' +
            '<div class="bpmGroot">' + it.gem + '<span class="zacht" style="font-size:.5em"> gem</span></div>' + sparkline(it.curve) + '</div>';
   }).join('');
@@ -867,13 +1092,13 @@ $('csvRR').onclick = () => {
 };
 $('exportLog').onclick = () => {
   const l = leesLog(); if (!l.length) return toast('Logboek is leeg.');
-  const rijen = ['datum;duur_s;gem_bpm;min_bpm;max_bpm;rmssd_ms;sdnn_ms;ademritme_per_min;oefening'];
-  for (const it of l) rijen.push([new Date(it.datum).toLocaleString('nl-BE'), it.duur, it.gem, it.min, it.max, it.rmssd ?? '', it.sdnn ?? '', it.adem !== null ? komma(it.adem) : '', it.oefening ? 'ja' : 'nee'].join(';'));
+  const rijen = ['datum;duur_s;gem_bpm;min_bpm;max_bpm;rmssd_ms;sdnn_ms;ademritme_per_min;oefening;bron'];
+  for (const it of l) rijen.push([new Date(it.datum).toLocaleString('nl-BE'), it.duur, it.gem, it.min, it.max, it.rmssd ?? '', it.sdnn ?? '', it.adem !== null ? komma(it.adem) : '', it.oefening ? 'ja' : 'nee', it.bron === 'h10' ? 'Polar H10' : 'camera'].join(';'));
   download('hartslag_logboek_' + stempel() + '.csv', rijen);
 };
 
 // ------------------------------------------------------------ starten
-toonHRV();
+toonHRV(); toonBron();
 setInterval(analyse, 200);
 setInterval(berekenHRV, 1000);
 let laatsteTrendTeken = 0;
