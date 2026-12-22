@@ -386,7 +386,21 @@ async function startH10(){
       filters: [{namePrefix: 'Polar'}, {services: ['heart_rate']}],
       optionalServices: ['heart_rate', 'battery_service', PMD_SERVICE]
     });
-  } catch(e) { if (e.name !== 'NotFoundError') toast('Verbinden mislukt: ' + e.message); return; }
+  } catch(e) {
+    // Toon altijd wat er misging, zodat je weet wat je moet aanpassen.
+    let uitleg = e.name + ': ' + e.message;
+    if (/cancel/i.test(e.message)) uitleg = 'Geen band gekozen. Tik opnieuw op Verbind en kies je band in de lijst.';
+    else {
+      let beschikbaar = null;
+      try { if (navigator.bluetooth.getAvailability) beschikbaar = await navigator.bluetooth.getAvailability(); } catch(_) {}
+      if (beschikbaar === false) uitleg = 'Bluetooth is niet beschikbaar: zet Bluetooth en Locatie aan, en geef Chrome toestemming voor "Apparaten in de buurt" (Instellingen → Apps → Chrome → Rechten).';
+      else if (e.name === 'NotFoundError') uitleg = 'Geen band gevonden of geen toestemming (' + e.message + '). Draag de band met natte elektroden, sluit andere Polar-apps en controleer de Chrome-toestemming "Apparaten in de buurt".';
+      else if (e.name === 'SecurityError' || e.name === 'NotAllowedError') uitleg = 'Bluetooth werd geweigerd (' + e.message + '). Open de app in Chrome zelf, niet in een andere app of browser.';
+    }
+    $('kwaliteit').textContent = '⚠ ' + uitleg;
+    toast(uitleg);
+    return;
+  }
   $('kwaliteit').textContent = 'Verbinden met ' + (device.name || 'de band') + '…';
   try {
     const server = await device.gatt.connect();
@@ -405,9 +419,11 @@ async function startH10(){
     } catch(e) {}
     startEcg(server);
   } catch(e) {
-    toast('Verbinden mislukt: ' + e.message);
     try { device.gatt.disconnect(); } catch(_) {}
-    toonBron(); return;
+    toonBron();
+    $('kwaliteit').textContent = '⚠ Verbinden mislukt: ' + e.message + '. Sluit andere apps die de band gebruiken en probeer opnieuw.';
+    toast('Verbinden mislukt: ' + e.message);
+    return;
   }
   try { wakeLock = await navigator.wakeLock.request('screen'); } catch(e) {}
   actief = true; meetStart = Date.now();
