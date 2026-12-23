@@ -9,6 +9,7 @@
 <style>
  :root{--bg:#0f1115;--paneel:#181b22;--rand:#262b36;--tekst:#e8eaf0;--zacht:#8b93a7;--rood:#ff4d64;--groen:#4cd68a;--blauw:#5aa9ff;--oranje:#ffa24c}
  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+ [hidden]{display:none !important}
  html,body{margin:0;background:var(--bg);color:var(--tekst);font-family:system-ui,"Segoe UI",Roboto,sans-serif}
  body{padding-bottom:calc(72px + env(safe-area-inset-bottom))}
  header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;background:rgba(15,17,21,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--rand)}
@@ -31,6 +32,12 @@
  .rij{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
  input[type=range]{accent-color:var(--rood);flex:1;min-width:120px}
  .bron{display:flex;gap:8px;margin:0 0 10px}
+ #golfPaneel:fullscreen{background:var(--bg);padding:14px;overflow:auto}
+ #golfPaneel:fullscreen #golf{height:calc(100vh - 210px) !important}
+ #kijker{position:fixed;inset:0;z-index:20;background:#0f1115;display:flex;flex-direction:column}
+ #kijker .kop{display:flex;gap:8px;align-items:center;padding:10px;border-bottom:1px solid var(--rand);flex-wrap:wrap}
+ #kijker .inhoud{flex:1;overflow:auto;padding:10px}
+ #kijker canvas{width:1540px;max-width:none;border-radius:4px;background:#fff}
  .bron button{flex:1}
 
  /* hart */
@@ -129,9 +136,28 @@
   </ol>
  </div>
 
- <div class="paneel">
+ <div class="paneel" id="golfPaneel">
   <div class="label" id="golfLabel">Pulsgolf – elk wit bolletje is een hartslag</div>
   <canvas id="golf" style="height:130px;margin-top:8px"></canvas>
+  <div id="ecgExtra" hidden>
+   <div class="rij" style="margin-top:10px">
+    <select id="ecgVenster"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="20">20 s</option></select>
+    <button id="ecgPauze">⏸ Pauzeer</button>
+    <button id="ecgFilter" class="aan">Filter: aan</button>
+    <button id="ecgGroot">⛶ Groot</button>
+   </div>
+   <div class="rij" id="ecgTerugRij" style="margin-top:10px" hidden>
+    <span class="zacht klein">Terug in de tijd</span>
+    <input type="range" id="ecgTerug" min="0" max="60" value="0" style="direction:rtl">
+    <span id="ecgTerugWaarde" class="zacht klein" style="width:3.5em;text-align:right">0 s</span>
+   </div>
+   <div id="ecgInfo" class="zacht klein" style="margin-top:10px;line-height:1.5"></div>
+   <button id="ikVoel" class="groot" style="margin-top:12px;background:#d9822b">❗ Ik voel het nu</button>
+   <div class="zacht klein" style="margin-top:8px">Voel je je hart anders kloppen? Tik op de knop. De app bewaart de ECG van 30 seconden ervoor tot 10 seconden erna.
+    Je vindt die opnames bij <b>Logboek</b>, ook als afbeelding om aan je huisarts te tonen.
+    <span style="color:#ffa24c">Oranje</span> = slag kwam vroeger dan je ritme, <span style="color:#c58bff">paars</span> = langere pauze dan normaal.
+    Dat is enkel een tijdsmeting, geen diagnose.</div>
+  </div>
  </div>
 
  <div class="paneel">
@@ -201,6 +227,7 @@
    <button id="csvRuw">Ruwe meting (CSV)</button>
    <button id="csvBpm">BPM (CSV)</button>
    <button id="csvRR">Slagen (CSV)</button>
+   <button id="csvEcg">Volledige ECG (CSV)</button>
   </div>
  </div>
 </div>
@@ -232,6 +259,11 @@
 <!-- ======================= LOGBOEK ======================= -->
 <div class="tab" id="tab-logboek">
  <div class="paneel">
+  <div class="label">❗ Gemarkeerde momenten (ECG)</div>
+  <div class="zacht klein" style="margin:4px 0 6px">Opnames van wanneer je op „Ik voel het nu” tikte. Bekijk ze, of bewaar ze als afbeelding of CSV om aan je huisarts te tonen.</div>
+  <div id="momenten"></div>
+ </div>
+ <div class="paneel">
   <div class="label">Opgeslagen metingen</div>
   <div class="zacht klein" style="margin:4px 0 6px">Elke meting van minstens 30 seconden wordt hier bewaard als je op Stop tikt.</div>
   <div id="lijst"></div>
@@ -250,6 +282,15 @@
 </nav>
 <video id="video" playsinline muted></video>
 <div id="toast"></div>
+<div id="kijker" hidden>
+ <div class="kop">
+  <button id="kijkerSluit">✕ Sluiten</button>
+  <button id="kijkerPng">🖼 Afbeelding opslaan</button>
+  <button id="kijkerCsv">CSV opslaan</button>
+  <span class="zacht klein">Schuif opzij om alles te zien</span>
+ </div>
+ <div class="inhoud"><canvas id="strook"></canvas></div>
+</div>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -269,7 +310,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('actief', x === b));
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('actief', t.id === 'tab-' + huidigTab));
   if (huidigTab === 'analyse') { tekenTacho(); tekenPoincare(); }
-  if (huidigTab === 'logboek') toonLogboek();
+  if (huidigTab === 'logboek') { toonLogboek(); toonMomenten(); }
   window.scrollTo(0, 0);
 });
 
@@ -360,6 +401,8 @@ function toonBron(){
   $('uitlegCam').hidden = bron !== 'camera';
   $('uitlegH10').hidden = bron !== 'h10';
   $('zoekAlles').hidden = bron !== 'h10' || actief;
+  $('ecgExtra').hidden = bron !== 'h10';
+  $('golf').style.height = bron === 'h10' ? '190px' : '130px';
   $('golfLabel').textContent = bron === 'h10' ? 'ECG – je echte hartgolf, elk wit bolletje is een slag' : 'Pulsgolf – elk wit bolletje is een hartslag';
   if (!actief) {
     $('startKnop').textContent = bron === 'h10' ? '🔗 Verbind Polar H10' : '▶ Start meting';
@@ -377,12 +420,15 @@ const PMD_SERVICE = 'fb005c80-02e7-f387-1cad-8acd2d8df0c8';
 const PMD_CONTROL = 'fb005c81-02e7-f387-1cad-8acd2d8df0c8';
 const PMD_DATA    = 'fb005c82-02e7-f387-1cad-8acd2d8df0c8';
 const ECG_STAP = 1000 / 130;   // de H10 meet ECG 130 keer per seconde
-function nieuweH10(){ return {device: null, ecg: [], rPieken: [], ecgLaatste: null, rTot: 0, laatsteBeat: null, contact: null, batterij: null, hrWaarde: null, ecgOk: false, naam: ''}; }
+function nieuweH10(){ return {device: null, T: [], V: [], F: [], P: [0], fTot: 0, rIdx: 0, rPieken: [], vroeg: 0, pauze: 0, markeringen: [], ecgLaatste: null, laatsteBeat: null, contact: null, batterij: null, hrWaarde: null, ecgOk: false, naam: ''}; }
+const FILTER_HALF = 65;        // basislijn = gemiddelde over 1 s rond elk punt
+const ECG_MAX = 130 * 7200;    // tot 2 uur ECG bewaren
 let h10 = nieuweH10();
 
 $('zoekAlles').onclick = () => { if (!actief) startH10(true); };
 
 async function startH10(alles){
+  ecgPauzeT = null; $('ecgTerugRij').hidden = true; $('ecgPauze').textContent = '⏸ Pauzeer'; $('ecgPauze').classList.remove('aan');
   if (!navigator.bluetooth) { toast('Bluetooth werkt hier niet. Gebruik Chrome op Android of op je pc.'); return; }
   let device;
   try {
@@ -480,38 +526,67 @@ function ecgBericht(dv){
   for (let k = 0; k < n; k++) {
     const o = 10 + 3 * k;
     let v = dv.getUint8(o) | (dv.getUint8(o + 1) << 8) | (dv.getUint8(o + 2) << 16);
-    if (v & 0x800000) v -= 0x1000000;
-    h10.ecg.push([t0 + k * ECG_STAP, v]);
+    if (v & 0x800000) v -= 0x1000000;   // waarde in microvolt (µV)
+    h10.T.push(t0 + k * ECG_STAP); h10.V.push(v);
+    h10.P.push(h10.P[h10.P.length - 1] + v);
   }
   h10.ecgLaatste = t0 + (n - 1) * ECG_STAP;
   h10.ecgOk = true;
-  while (h10.ecg.length && h10.ecg[0][0] < h10.ecgLaatste - 12000) h10.ecg.shift();
+  filterECG();
   zoekRPieken();
+  if (h10.T.length > ECG_MAX + 130 * 600) {   // oudste 10 minuten weggooien
+    const weg = 130 * 600;
+    h10.T.splice(0, weg); h10.V.splice(0, weg); h10.F.splice(0, weg); h10.P.splice(0, weg);
+    h10.fTot -= weg; h10.rIdx = Math.max(0, h10.rIdx - weg);
+  }
 }
 
-// R-top (de grote piek van elke hartslag) zoeken in de ECG
+// Basislijn wegfilteren (adem en beweging laten de lijn op en neer gaan), de vorm van elke slag blijft behouden.
+function filterECG(){
+  const V = h10.V, P = h10.P, F = h10.F, W = FILTER_HALF, n = V.length;
+  while (h10.fTot + W < n) {
+    const i = h10.fTot, a = Math.max(0, i - W), b = i + W + 1;
+    F.push(V[i] - (P[b] - P[a]) / (b - a));
+    h10.fTot++;
+  }
+}
+
+// R-top (de grote piek van elke hartslag) zoeken in de gefilterde ECG
 function zoekRPieken(){
-  const e = h10.ecg; if (e.length < 200) return;
-  const tEind = e[e.length - 1][0];
-  let s = e.length - 1; while (s > 0 && e[s - 1][0] >= tEind - 3000) s--;
-  const basis = mediaan(e.slice(s).map(p => p[1]));
-  let maxAbs = 1; for (let i = s; i < e.length; i++) maxAbs = Math.max(maxAbs, Math.abs(e[i][1] - basis));
-  h10.basis = basis; h10.schaal = maxAbs;
-  const drempel = 0.5 * maxAbs, half = 15;
-  for (let i = half; i < e.length - half; i++) {
-    const t = e[i][0];
-    if (t <= h10.rTot) continue;
-    if (t > tEind - 130) break;
-    const a = Math.abs(e[i][1] - basis);
+  const F = h10.F, T = h10.T, n = h10.fTot, half = 15;
+  if (n < 400) return;
+  let A = 0; for (let i = Math.max(0, n - 390); i < n; i++) A = Math.max(A, Math.abs(F[i]));
+  h10.schaal = A;
+  const drempel = Math.max(150, 0.5 * A);
+  for (let i = Math.max(half, h10.rIdx); i < n - half; i++) {
+    const a = Math.abs(F[i]);
     if (a < drempel) continue;
     let isMax = true;
-    for (let k = i - half; k <= i + half; k++) if (k !== i && Math.abs(e[k][1] - basis) > a) { isMax = false; break; }
+    for (let k = i - half; k <= i + half; k++) if (k !== i && Math.abs(F[k]) > a) { isMax = false; break; }
+    if (!isMax) continue;
+    // nauwkeuriger tijdstip tussen twee meetpunten (parabool door 3 punten)
+    const y0 = Math.abs(F[i - 1]), y2 = Math.abs(F[i + 1]), noemer = y0 - 2 * a + y2;
+    let t = T[i];
+    if (noemer < 0) { const d = 0.5 * (y0 - y2) / noemer; if (Math.abs(d) <= 1) t += d * ECG_STAP; }
     const vorige = h10.rPieken[h10.rPieken.length - 1];
-    if (isMax && (!vorige || t - vorige.t > 250)) h10.rPieken.push({t, v: e[i][1]});
+    if (vorige && t - vorige.t < 250) continue;
+    const r = {t, v: F[i], rr: null, soort: ''};
+    if (vorige && t - vorige.t < 2500) {
+      r.rr = t - vorige.t;
+      const eerder = h10.rPieken.slice(-8).map(p => p.rr).filter(x => x);
+      if (eerder.length >= 5) {
+        const med = mediaan(eerder);
+        if (r.rr < 0.8 * med) { r.soort = 'vroeg'; h10.vroeg++; }
+        else if (r.rr > 1.25 * med) { r.soort = 'pauze'; h10.pauze++; }
+      }
+    }
+    h10.rPieken.push(r);
   }
-  h10.rTot = tEind - 130;
-  while (h10.rPieken.length && h10.rPieken[0].t < tEind - 15000) h10.rPieken.shift();
+  h10.rIdx = n - half;
 }
+
+// zoek de eerste index met tijd >= t (binair zoeken)
+function zoekIndex(T, t){ let lo = 0, hi = T.length; while (lo < hi) { const m = (lo + hi) >> 1; if (T[m] < t) lo = m + 1; else hi = m; } return lo; }
 
 function analyseH10(){
   if (!actief) return;
@@ -873,31 +948,77 @@ function as(g, L, T, W, H, R, B, lo, hi, stap, eenheid){
   return Y;
 }
 
+let ecgPauzeT = null, ecgGefilterd = true;
 function tekenECG(g, W, H){
-  const nu = performance.now(), venster = 5000;
-  // het beeld loopt ±0,6 s achter, zodat de lijn vloeiend doorschuift tussen de Bluetooth-pakketjes
-  const tEind = Math.min(nu - 600, h10.ecgLaatste ?? 0), tBegin = tEind - venster;
-  g.strokeStyle = '#1f2430'; g.lineWidth = 1;
-  for (let s = 1; s < 25; s++) { const x = s / 25 * W; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
-  for (let s = 1; s < 5; s++) { const y = s / 5 * H; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
-  if (!actief) return;
-  if (!h10.ecgOk) {
+  const venster = parseInt($('ecgVenster').value, 10) * 1000;
+  if (!actief && ecgPauzeT === null) { tekenRaster(g, W, H, 0, venster, 1000); return; }
+  if (!h10.ecgOk || h10.fTot < 2) {
+    tekenRaster(g, W, H, 0, venster, 1000);
     g.fillStyle = '#8b93a7'; g.font = '12px system-ui, sans-serif';
-    g.fillText(h10.device ? 'Geen ECG van deze band: alleen hartslag' : 'Nog niet verbonden', 10, H / 2);
+    g.fillText(h10.device ? (h10.ecgOk ? 'ECG wordt geladen…' : 'Geen ECG van deze band: alleen hartslag') : 'Nog niet verbonden', 10, H / 2);
     return;
   }
-  const basis = h10.basis || 0, schaal = (h10.schaal || 1000) * 1.15;
-  const X = t => (t - tBegin) / venster * W, Y = v => H * 0.5 - (v - basis) / schaal * H * 0.46;
-  g.strokeStyle = '#ff4d64'; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
-  let eerste = true;
-  for (const p of h10.ecg) {
-    if (p[0] < tBegin) continue;
-    if (p[0] > tEind) break;
-    if (eerste) { g.moveTo(X(p[0]), Y(p[1])); eerste = false; } else g.lineTo(X(p[0]), Y(p[1]));
-  }
+  const T = h10.T, F = h10.F, V = h10.V;
+  const laatsteKlaar = T[h10.fTot - 1];
+  const terug = ecgPauzeT === null ? 0 : parseInt($('ecgTerug').value, 10) * 1000;
+  // het beeld loopt ±0,9 s achter: zo schuift de lijn vloeiend door en is de filter klaar
+  const tEind = ecgPauzeT === null ? Math.min(performance.now() - 900, laatsteKlaar) : Math.min(ecgPauzeT, laatsteKlaar) - terug;
+  const tBegin = tEind - venster;
+  const i0 = Math.max(0, zoekIndex(T, tBegin) - 1), i1 = Math.min(h10.fTot, zoekIndex(T, tEind) + 1);
+  // ruw signaal: enkel het gemiddelde van het beeld aftrekken
+  let ruwGem = 0; if (!ecgGefilterd) { for (let i = i0; i < i1; i++) ruwGem += V[i]; ruwGem /= Math.max(1, i1 - i0); }
+  const waarde = i => ecgGefilterd ? F[i] : V[i] - ruwGem;
+  let A = 500; for (let i = i0; i < i1; i++) A = Math.max(A, Math.abs(waarde(i)));
+  const mvPx = H * 0.36 / (A / 1000);            // pixels per millivolt
+  tekenRaster(g, W, H, tBegin, venster, mvPx);
+  const X = t => (t - tBegin) / venster * W, Y = v => H * 0.6 - v / 1000 * mvPx;
+  g.strokeStyle = '#ff4d64'; g.lineWidth = venster > 10000 ? 1.4 : 2; g.lineJoin = 'round'; g.beginPath();
+  for (let i = i0; i < i1; i++) { if (i === i0) g.moveTo(X(T[i]), Y(waarde(i))); else g.lineTo(X(T[i]), Y(waarde(i))); }
   g.stroke();
-  g.fillStyle = '#fff';
-  for (const r of h10.rPieken) if (r.t >= tBegin && r.t <= tEind) { g.beginPath(); g.arc(X(r.t), Y(r.v), 4, 0, Math.PI * 2); g.fill(); }
+  // markeringen "ik voel het nu"
+  for (const m of h10.markeringen) if (m >= tBegin && m <= tEind) {
+    g.strokeStyle = '#ffd84c'; g.lineWidth = 2; g.setLineDash([6, 4]);
+    g.beginPath(); g.moveTo(X(m), 0); g.lineTo(X(m), H); g.stroke(); g.setLineDash([]);
+    g.fillStyle = '#ffd84c'; g.font = 'bold 12px system-ui, sans-serif'; g.fillText('❗ gevoeld', X(m) + 4, 14);
+  }
+  // elke slag: bolletje + tijd sinds de vorige slag
+  g.font = '11px system-ui, sans-serif'; g.textAlign = 'center';
+  for (const r of h10.rPieken) {
+    if (r.t < tBegin || r.t > tEind) continue;
+    const kleur = r.soort === 'vroeg' ? '#ffa24c' : r.soort === 'pauze' ? '#c58bff' : '#ffffff';
+    let i = Math.min(zoekIndex(T, r.t), i1 - 1);
+    for (const k of [i - 1, i + 1]) if (k >= i0 && k < i1 && Math.abs(waarde(k)) > Math.abs(waarde(i))) i = k;   // de echte top
+    const y = Y(waarde(i));
+    g.fillStyle = kleur; g.beginPath(); g.arc(X(r.t), y, r.soort ? 5 : 3.5, 0, Math.PI * 2); g.fill();
+    const ruimte = r.rr ? r.rr / venster * W : 0;   // pixels tussen twee slagen
+    if (r.rr && ruimte > 26) { g.fillText(Math.round(r.rr) + (ruimte > 58 ? ' ms' : ''), X(r.t - r.rr / 2), 13); }
+    if (r.soort) { g.font = 'bold 11px system-ui, sans-serif'; g.fillText(r.soort === 'vroeg' ? 'vroeg' : 'pauze', X(r.t), H - 8); g.font = '11px system-ui, sans-serif'; }
+  }
+  g.textAlign = 'left';
+  // schaalbalkje van 1 mV
+  g.fillStyle = '#8b93a7'; g.fillRect(6, H * 0.6 - mvPx, 3, mvPx); g.font = '10px system-ui, sans-serif'; g.fillText('1 mV', 12, H * 0.6 - mvPx + 9);
+}
+
+// ECG-raster: dunne lijn elke 0,2 s, dikkere elke seconde, horizontaal elke 0,5 mV
+function tekenRaster(g, W, H, tBegin, venster, mvPx){
+  const X = t => (t - tBegin) / venster * W;
+  g.lineWidth = 1;
+  const start = Math.ceil(tBegin / 200) * 200;
+  for (let t = start; t <= tBegin + venster; t += 200) {
+    const sec = Math.abs(Math.round(t) % 1000) < 1;
+    g.strokeStyle = sec ? '#2c3342' : '#1c212b';
+    g.beginPath(); g.moveTo(X(t), 0); g.lineTo(X(t), H); g.stroke();
+  }
+  g.strokeStyle = '#1c212b';
+  for (let k = -8; k <= 8; k++) { const y = H * 0.6 - k * 0.5 * mvPx; if (y < 0 || y > H) continue; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+}
+
+function toonEcgInfo(){
+  if (bron !== 'h10' || !h10.ecgOk) { $('ecgInfo').textContent = ''; return; }
+  const laatste = h10.rPieken.slice(-4).map(r => r.rr).filter(x => x).map(x => Math.round(x));
+  $('ecgInfo').innerHTML = 'Tijd tussen de laatste slagen: <b>' + (laatste.join(' · ') || '–') + ' ms</b><br>' +
+    'Deze meting: <span style="color:#ffa24c">● ' + h10.vroeg + ' vroege slag' + (h10.vroeg === 1 ? '' : 'en') + '</span> · ' +
+    '<span style="color:#c58bff">● ' + h10.pauze + ' langere pauze' + (h10.pauze === 1 ? '' : 's') + '</span>';
 }
 
 function tekenGolf(){
@@ -1116,6 +1237,164 @@ $('exportLog').onclick = () => {
   for (const it of l) rijen.push([new Date(it.datum).toLocaleString('nl-BE'), it.duur, it.gem, it.min, it.max, it.rmssd ?? '', it.sdnn ?? '', it.adem !== null ? komma(it.adem) : '', it.oefening ? 'ja' : 'nee', it.bron === 'h10' ? 'Polar H10' : 'camera'].join(';'));
   download('hartslag_logboek_' + stempel() + '.csv', rijen);
 };
+
+// ------------------------------------------------------------ ECG-knoppen
+$('ecgPauze').onclick = () => {
+  if (ecgPauzeT === null) { if (!h10.ecgOk) return; ecgPauzeT = h10.T[h10.fTot - 1]; }
+  else ecgPauzeT = null;
+  $('ecgTerug').value = 0; $('ecgTerugWaarde').textContent = '0 s';
+  $('ecgPauze').textContent = ecgPauzeT === null ? '⏸ Pauzeer' : '▶ Live';
+  $('ecgPauze').classList.toggle('aan', ecgPauzeT !== null);
+  $('ecgTerugRij').hidden = ecgPauzeT === null;
+};
+$('ecgTerug').oninput = e => { $('ecgTerugWaarde').textContent = e.target.value + ' s'; };
+$('ecgFilter').onclick = () => {
+  ecgGefilterd = !ecgGefilterd;
+  $('ecgFilter').textContent = ecgGefilterd ? 'Filter: aan' : 'Filter: uit (ruw)';
+  $('ecgFilter').classList.toggle('aan', ecgGefilterd);
+};
+$('ecgGroot').onclick = async () => {
+  try {
+    if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+    await $('golfPaneel').requestFullscreen();
+    try { await screen.orientation.lock('landscape'); } catch(e) {}
+  } catch(e) { toast('Volledig scherm lukt hier niet'); }
+};
+document.addEventListener('fullscreenchange', () => { $('ecgGroot').textContent = document.fullscreenElement ? '✕ Klein' : '⛶ Groot'; });
+
+// ------------------------------------------------------------ "Ik voel het nu": ECG-moment bewaren
+function leesMomenten(){ try { return JSON.parse(localStorage.getItem('hartslagMomenten') || '[]'); } catch(e) { return []; } }
+function schrijfMomenten(l){ try { localStorage.setItem('hartslagMomenten', JSON.stringify(l)); return true; } catch(e) { return false; } }
+
+$('ikVoel').onclick = () => {
+  if (!actief || bron !== 'h10' || !h10.ecgOk) { toast('Verbind eerst je Polar H10: de ECG moet lopen.'); return; }
+  const tM = performance.now(), datum = Date.now();
+  h10.markeringen.push(tM);
+  if (navigator.vibrate) navigator.vibrate(60);
+  toast('❗ Gemarkeerd. Nog 10 seconden opnemen… blijf stil zitten');
+  $('ikVoel').disabled = true;
+  setTimeout(() => { $('ikVoel').disabled = false; bewaarMoment(tM, datum); }, 11000);
+};
+
+function bewaarMoment(tM, datum){
+  const T = h10.T, F = h10.F;
+  const i0 = zoekIndex(T, tM - 30000), i1 = Math.min(h10.fTot, zoekIndex(T, tM + 10000));
+  if (i1 - i0 < 130 * 5) { toast('Te weinig ECG om te bewaren'); return; }
+  const tStart = T[i0];
+  const pieken = h10.rPieken.filter(r => r.t >= tStart && r.t <= T[i1 - 1])
+    .map(r => ({o: Math.round(r.t - tStart), rr: r.rr ? Math.round(r.rr) : null, s: r.soort}));
+  const m = {
+    datum, start: datum - (tM - tStart), mark: Math.round(tM - tStart), fs: 130,
+    v: F.slice(i0, i1).map(x => Math.round(x)), r: pieken,
+    vroeg: pieken.filter(p => p.s === 'vroeg').length, pauze: pieken.filter(p => p.s === 'pauze').length
+  };
+  const l = leesMomenten(); l.unshift(m);
+  let ok = schrijfMomenten(l.slice(0, 30));
+  while (!ok && l.length > 1) { l.pop(); ok = schrijfMomenten(l); }
+  toast(ok ? 'Moment bewaard in je logboek 📒' : 'Kon het moment niet bewaren (geheugen vol)');
+  if (huidigTab === 'logboek') toonMomenten();
+}
+
+function datumTekst(ms){ const d = new Date(ms); return d.toLocaleDateString('nl-BE', {weekday: 'short', day: 'numeric', month: 'short'}) + ' · ' + d.toLocaleTimeString('nl-BE', {hour: '2-digit', minute: '2-digit', second: '2-digit'}); }
+
+function toonMomenten(){
+  const l = leesMomenten();
+  if (!l.length) { $('momenten').innerHTML = '<p class="zacht klein">Nog geen momenten gemarkeerd.</p>'; return; }
+  $('momenten').innerHTML = l.map((m, k) => '<div class="item"><div><div class="datum">' + datumTekst(m.datum) + '</div>' +
+    '<div class="zacht klein">' + Math.round(m.v.length / m.fs) + ' s ECG · <span style="color:#ffa24c">' + m.vroeg + ' vroeg</span> · <span style="color:#c58bff">' + m.pauze + ' pauze</span></div></div>' +
+    '<div class="rij" style="grid-column:1/3;gap:6px"><button data-k="' + k + '" data-d="bekijk">Bekijk</button><button data-k="' + k + '" data-d="png">🖼 Afbeelding</button>' +
+    '<button data-k="' + k + '" data-d="csv">CSV</button><button data-k="' + k + '" data-d="weg">🗑</button></div></div>').join('');
+  $('momenten').querySelectorAll('button').forEach(b => b.onclick = () => {
+    const l2 = leesMomenten(), m = l2[+b.dataset.k]; if (!m) return;
+    if (b.dataset.d === 'bekijk') openKijker(m);
+    else if (b.dataset.d === 'png') pngMoment(m);
+    else if (b.dataset.d === 'csv') csvMoment(m);
+    else if (b.dataset.d === 'weg' && confirm('Dit moment verwijderen? Dit kan niet ongedaan gemaakt worden.')) { l2.splice(+b.dataset.k, 1); schrijfMomenten(l2); toonMomenten(); }
+  });
+}
+
+// ECG-strook tekenen zoals op ECG-papier: 25 mm/s, 10 mm/mV, rijen van 10 seconden
+function tekenStrook(m, c){
+  const mm = 6, pxS = 25 * mm, pxMV = 10 * mm, links = 20, kop = 78, rijH = 4 * pxMV, rijS = 10;
+  const duur = m.v.length / m.fs, rijen = Math.ceil(duur / rijS);
+  c.width = links + rijS * pxS + 20; c.height = kop + rijen * rijH + 30;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff6f7'; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#222'; g.font = 'bold 20px system-ui, sans-serif';
+  g.fillText('Hartslag-app – ECG-opname', links, 28);
+  g.font = '14px system-ui, sans-serif';
+  g.fillText(new Date(m.start).toLocaleString('nl-BE') + '  ·  ' + Math.round(duur) + ' s  ·  25 mm/s  ·  10 mm/mV  ·  Polar H10 (1 afleiding, 130 Hz)', links, 50);
+  g.fillStyle = '#a0505c';
+  g.fillText('Getallen = tijd tussen slagen (ms). Oranje = vroeger dan het ritme, paars = langere pauze. Gele lijn = „ik voel het”. Geen medisch toestel.', links, 68);
+  for (let r = 0; r < rijen; r++) {
+    const top = kop + r * rijH, basis = top + rijH * 0.58, t0 = r * rijS;
+    for (let x = 0; x <= rijS * pxS; x += mm) {
+      g.strokeStyle = (x / mm) % 5 === 0 ? '#eaa2ad' : '#f6d3d8'; g.lineWidth = (x / mm) % 25 === 0 ? 1.6 : 1;
+      g.beginPath(); g.moveTo(links + x, top); g.lineTo(links + x, top + rijH); g.stroke();
+    }
+    for (let y = 0; y <= rijH; y += mm) {
+      g.strokeStyle = (y / mm) % 5 === 0 ? '#eaa2ad' : '#f6d3d8'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(links, top + y); g.lineTo(links + rijS * pxS, top + y); g.stroke();
+    }
+    g.fillStyle = '#7a3a44'; g.font = '12px system-ui, sans-serif'; g.fillText(t0 + ' s', links + 2, top + 14);
+    // ijkpuls van 1 mV aan het begin
+    if (r === 0) { g.strokeStyle = '#111'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(links, basis); g.lineTo(links + 2 * mm, basis); g.lineTo(links + 2 * mm, basis - pxMV); g.lineTo(links + 7 * mm, basis - pxMV); g.lineTo(links + 7 * mm, basis); g.stroke(); }
+    // ECG-lijn
+    g.save(); g.beginPath(); g.rect(links, top, rijS * pxS, rijH); g.clip();
+    g.strokeStyle = '#111'; g.lineWidth = 1.5; g.lineJoin = 'round'; g.beginPath();
+    const k0 = Math.floor(t0 * m.fs), k1 = Math.min(m.v.length, Math.ceil((t0 + rijS) * m.fs));
+    for (let k = k0; k < k1; k++) {
+      const x = links + (k / m.fs - t0) * pxS + (r === 0 ? 0 : 0), y = basis - m.v[k] / 1000 * pxMV;
+      if (k === k0) g.moveTo(x, y); else g.lineTo(x, y);
+    }
+    g.stroke(); g.restore();
+    // slagen
+    g.font = '12px system-ui, sans-serif'; g.textAlign = 'center';
+    for (const p of m.r) {
+      const ts = p.o / 1000; if (ts < t0 || ts >= t0 + rijS) continue;
+      const x = links + (ts - t0) * pxS;
+      if (p.rr && x - p.rr / 1000 * pxS / 2 > links + 14) { g.fillStyle = p.s === 'vroeg' ? '#d9701a' : p.s === 'pauze' ? '#8a3fd1' : '#555'; g.font = (p.s ? 'bold ' : '') + '12px system-ui, sans-serif'; g.fillText(p.rr + (p.s ? (p.s === 'vroeg' ? ' vroeg' : ' pauze') : ''), x - p.rr / 1000 * pxS / 2, top + rijH - 6); }
+    }
+    g.textAlign = 'left';
+    // markering
+    const mt = m.mark / 1000;
+    if (mt >= t0 && mt < t0 + rijS) {
+      const x = links + (mt - t0) * pxS;
+      g.strokeStyle = '#e0b000'; g.lineWidth = 3; g.setLineDash([8, 6]); g.beginPath(); g.moveTo(x, top); g.lineTo(x, top + rijH); g.stroke(); g.setLineDash([]);
+      g.fillStyle = '#b08a00'; g.font = 'bold 13px system-ui, sans-serif';
+      if (x > c.width - 140) { g.textAlign = 'right'; g.fillText('ik voel het ❗', x - 4, top + 30); g.textAlign = 'left'; }
+      else g.fillText('❗ ik voel het', x + 4, top + 30);
+    }
+  }
+}
+
+let kijkerMoment = null;
+function openKijker(m){ kijkerMoment = m; tekenStrook(m, $('strook')); $('kijker').hidden = false; }
+$('kijkerSluit').onclick = () => { $('kijker').hidden = true; kijkerMoment = null; };
+$('kijkerPng').onclick = () => kijkerMoment && pngMoment(kijkerMoment);
+$('kijkerCsv').onclick = () => kijkerMoment && csvMoment(kijkerMoment);
+function bestandsTijd(ms){ const d = new Date(ms), z = x => String(x).padStart(2, '0'); return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + '_' + z(d.getHours()) + '-' + z(d.getMinutes()) + '-' + z(d.getSeconds()); }
+function pngMoment(m){
+  const c = document.createElement('canvas'); tekenStrook(m, c);
+  c.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'ecg_moment_' + bestandsTijd(m.datum) + '.png'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000); }, 'image/png');
+}
+function csvMoment(m){
+  const rijen = ['tijd_s;ecg_microvolt;slag;tijd_sinds_vorige_slag_ms;opmerking'];
+  const slagOp = new Map(m.r.map(p => [Math.round(p.o / 1000 * m.fs), p]));
+  const markK = Math.round(m.mark / 1000 * m.fs);
+  for (let k = 0; k < m.v.length; k++) {
+    const p = slagOp.get(k);
+    rijen.push([komma((k / m.fs).toFixed(4)), m.v[k], p ? 'ja' : '', p && p.rr ? p.rr : '', (p && p.s ? (p.s === 'vroeg' ? 'vroege slag' : 'langere pauze') : '') + (k === markK ? ' ik voel het' : '')].join(';'));
+  }
+  download('ecg_moment_' + bestandsTijd(m.datum) + '.csv', rijen);
+}
+$('csvEcg').onclick = () => {
+  if (!h10.T.length) return toast('Nog geen ECG opgenomen (alleen met de Polar H10).');
+  const t0 = h10.T[0], rijen = ['tijd_s;ecg_ruw_microvolt;ecg_gefilterd_microvolt'];
+  for (let i = 0; i < h10.T.length; i++) rijen.push(komma(((h10.T[i] - t0) / 1000).toFixed(4)) + ';' + h10.V[i] + ';' + (i < h10.fTot ? Math.round(h10.F[i]) : ''));
+  download('ecg_volledig_' + stempel() + '.csv', rijen);
+};
+setInterval(toonEcgInfo, 500);
 
 // ------------------------------------------------------------ starten
 toonHRV(); toonBron();
