@@ -6,6 +6,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <style>
  :root{--bg:#0f1115;--paneel:#181b22;--rand:#262b36;--tekst:#e8eaf0;--zacht:#8b93a7;--rood:#ff4d64;--groen:#4cd68a;--blauw:#5aa9ff;--oranje:#ffa24c}
  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -49,6 +50,10 @@
  #rimpel{opacity:0}
  #hartVak.echt{width:min(62vw,250px);aspect-ratio:200/220}
  #hEchtWrap{transition:filter .8s,opacity .8s}
+ #hartVak.drie{width:min(76vw,290px);aspect-ratio:1/1.1}
+ #hart3d{position:absolute;inset:0;width:100%;height:100%;touch-action:none;transition:filter .8s,opacity .8s;display:none}
+ #hart3d.rust{filter:grayscale(.85);opacity:.55}
+ #hart3dTip{position:absolute;bottom:2px;left:0;right:0;text-align:center;font-size:.72em;color:var(--zacht);pointer-events:none}
  #hEchtWrap.rust{filter:grayscale(1);opacity:.4}
  #bpm{font-size:4em;font-weight:750;line-height:1;color:var(--rood);text-align:center;font-variant-numeric:tabular-nums;margin-top:4px}
  #bpm small{font-size:.3em;color:var(--zacht);font-weight:500;margin-left:5px}
@@ -108,6 +113,7 @@
      <path d="M22 16 C14 19 10 27 12 36" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="4" stroke-linecap="round"/>
     </g>
    </svg>
+   <canvas id="hart3d"></canvas>
    <svg id="hartEcht" viewBox="0 0 200 220" aria-label="Realistisch kloppend hart">
     <defs>
      <radialGradient id="gKamer" cx="34%" cy="30%" r="85%">
@@ -191,7 +197,7 @@
   </div>
   <div id="bpm">--<small>BPM</small></div>
   <div class="rij" style="justify-content:center;margin-top:6px">
-   <select id="hartStijl"><option value="echt">❤ Realistisch hart</option><option value="simpel">♥ Eenvoudig hart</option></select>
+   <select id="hartStijl"><option value="drie">❤ 3D-hart (realistisch)</option><option value="echt">❤ Getekend hart</option><option value="simpel">♥ Eenvoudig hart</option></select>
   </div>
   <div id="kwaliteit" class="zacht klein">Tik op Start meting</div>
   <div class="bron">
@@ -1351,16 +1357,87 @@ $('exportLog').onclick = () => {
   download('hartslag_logboek_' + stempel() + '.csv', rijen);
 };
 
-// ------------------------------------------------------------ realistisch hart
-if (!inst.hartStijl) inst.hartStijl = 'echt';
+// ------------------------------------------------------------ realistisch hart (3D-model of tekening)
+// 3D-model: menselijk hart van NIH 3D (3DPX-022787, publiek domein), door ons ingekleurd en voorzien van zones.
+if (!inst.hartStijl || inst.hartStijl === 'echt' && !inst.hartStijlGekozen) inst.hartStijl = 'drie';
 function toonHartStijl(){
-  const echt = inst.hartStijl !== 'simpel';
-  $('hartStijl').value = echt ? 'echt' : 'simpel';
-  $('hartSimpel').style.display = echt ? 'none' : '';
-  $('hartEcht').style.display = echt ? '' : 'none';
-  $('hartVak').classList.toggle('echt', echt);
+  const st = ['drie', 'echt', 'simpel'].includes(inst.hartStijl) ? inst.hartStijl : 'drie';
+  $('hartStijl').value = st;
+  $('hartSimpel').style.display = st === 'simpel' ? '' : 'none';
+  $('hartEcht').style.display = st === 'echt' ? '' : 'none';
+  $('hart3d').style.display = st === 'drie' ? 'block' : 'none';
+  $('hartVak').classList.toggle('echt', st === 'echt');
+  $('hartVak').classList.toggle('drie', st === 'drie');
+  if (st === 'drie') laadDrie();
 }
-$('hartStijl').onchange = e => { inst.hartStijl = e.target.value; bewaarInst(); toonHartStijl(); };
+$('hartStijl').onchange = e => { inst.hartStijl = e.target.value; inst.hartStijlGekozen = true; bewaarInst(); toonHartStijl(); };
+
+const HART_VS = [
+  '#include <begin_vertex>',
+  '  vec3 Bh = vec3(0.03, 0.007, -0.019); vec3 La = normalize(vec3(-0.039, -0.878, -0.478));',
+  '  float ck = uK * _zone.x;',
+  '  vec3 q = transformed - Bh; float sa = dot(q, La); vec3 rad = q - La * sa;',
+  '  float sn = clamp(sa / 0.49, 0.0, 1.2);',
+  '  rad *= 1.0 - 0.09 * ck;',
+  '  float ang = 0.12 * ck * sn; rad = rad * cos(ang) + cross(La, rad) * sin(ang);',
+  '  sa *= 1.0 - 0.10 * ck;',
+  '  transformed = Bh + La * sa + rad;',
+  '  vec3 Cb = vec3(0.001, 0.134, 0.027); transformed = Cb + (transformed - Cb) * (1.0 - 0.11 * uB * _zone.y);',
+  '  transformed += objectNormal * 0.014 * uP * _zone.z;'
+].join('\n');
+
+let drie = null, drieBezig = null;
+function laadDrie(){
+  if (drie || drieBezig) return drieBezig;
+  drieBezig = (async () => {
+    const THREE = await import('three');
+    const {GLTFLoader} = await import('three/addons/loaders/GLTFLoader.js');
+    const {RoomEnvironment} = await import('three/addons/environments/RoomEnvironment.js');
+    const canvas = $('hart3d');
+    const r = new THREE.WebGLRenderer({canvas, antialias: true, alpha: true});
+    r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    r.toneMapping = THREE.ACESFilmicToneMapping; r.outputColorSpace = THREE.SRGBColorSpace;
+    const sc = new THREE.Scene();
+    sc.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
+    const l1 = new THREE.DirectionalLight(0xfff0e8, 3.0); l1.position.set(1.5, 2, 3); sc.add(l1);
+    const l2 = new THREE.DirectionalLight(0x99aaff, 0.6); l2.position.set(-2, -1, 1); sc.add(l2);
+    const cam = new THREE.PerspectiveCamera(30, 1 / 1.1, 0.01, 100); cam.position.set(0, -0.02, 2.15);
+    // fijne weefselstructuur (willekeurige vlekjes, wazig gemaakt)
+    const bc = document.createElement('canvas'); bc.width = bc.height = 512; const bx = bc.getContext('2d');
+    bx.fillStyle = '#808080'; bx.fillRect(0, 0, 512, 512);
+    for (const [n, rr, blur, a] of [[1400, 9, 6, .10], [5000, 3, 2, .10], [16000, 1.2, .6, .08]]) {
+      const c2 = document.createElement('canvas'); c2.width = c2.height = 512; const g2 = c2.getContext('2d');
+      for (let i = 0; i < n; i++) { const v = Math.random() < .5 ? 0 : 255; g2.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',' + a + ')'; g2.beginPath(); g2.ellipse(Math.random() * 512, Math.random() * 512, rr * (0.6 + Math.random()), rr * (0.6 + Math.random()), Math.random() * 3, 0, 7); g2.fill(); }
+      bx.filter = 'blur(' + blur + 'px)'; bx.drawImage(c2, 0, 0); bx.filter = 'none';
+    }
+    const bump = new THREE.CanvasTexture(bc); bump.wrapS = bump.wrapT = THREE.RepeatWrapping; bump.repeat.set(4, 2);
+    const uni = {uK: {value: 0}, uB: {value: 0}, uP: {value: 0}};
+    const g = await new GLTFLoader().loadAsync('heart.glb');
+    g.scene.traverse(m => {
+      if (!m.isMesh) return;
+      m.geometry.computeVertexNormals();
+      if (m.geometry.attributes._uvw) m.geometry.setAttribute('uv', m.geometry.attributes._uvw);
+      m.material = new THREE.MeshPhysicalMaterial({vertexColors: true, bumpMap: bump, bumpScale: 0.6, roughness: .45, clearcoat: .7, clearcoatRoughness: .22,
+        sheen: .4, sheenColor: new THREE.Color(0xff8080), envMapIntensity: .35});
+      m.material.onBeforeCompile = sh => {
+        Object.assign(sh.uniforms, uni);
+        sh.vertexShader = 'attribute vec4 _zone;\nuniform float uK;\nuniform float uB;\nuniform float uP;\n' + sh.vertexShader.replace('#include <begin_vertex>', HART_VS);
+      };
+    });
+    const piv = new THREE.Group(); piv.add(g.scene); sc.add(piv);
+    const d = {r, sc, cam, piv, uni, draai: -Math.PI / 2 - 0.35, kantel: 0.1, sleep: null, w: 0, h: 0};
+    canvas.onpointerdown = e => { d.sleep = {x: e.clientX, y: e.clientY, d: d.draai, k: d.kantel}; canvas.setPointerCapture(e.pointerId); };
+    canvas.onpointermove = e => { if (!d.sleep) return; d.draai = d.sleep.d + (e.clientX - d.sleep.x) * 0.012; d.kantel = Math.max(-0.9, Math.min(0.9, d.sleep.k + (e.clientY - d.sleep.y) * 0.012)); };
+    canvas.onpointerup = canvas.onpointercancel = () => { d.sleep = null; };
+    drie = d;
+  })().catch(e => {
+    console.log('3D-hart niet geladen:', e);
+    drie = null; drieBezig = null;
+    toast('Het 3D-hart kon niet laden (geen internet?). Je ziet nu het getekende hart.');
+    inst.hartStijl = 'echt'; toonHartStijl();
+  });
+  return drieBezig;
+}
 toonHartStijl();
 
 const glad = x => x * x * (3 - 2 * x);
@@ -1368,10 +1445,11 @@ function transformRond(cx, cy, sx, sy, rot){ return 'translate(' + cx + ' ' + cy
 
 // Elke slag in fasen, gekoppeld aan de R-top van je ECG:
 //  1. boezems trekken samen ±170 tot 40 ms vóór de R-top (de P-golf)
-//  2. kamers trekken samen vanaf de R-top, zo lang als de systole duurt
+//  2. kamers trekken samen vanaf de R-top, zo lang als de systole duurt (punt komt omhoog en draait)
 //  3. de aorta zwelt op als het bloed erin geperst wordt
 function hartFrame(nu){
-  if (inst.hartStijl === 'simpel') return;
+  const st = inst.hartStijl;
+  if (st === 'simpel') return;
   let c = 0, a = 0, p = 0;
   const loopt = actief && rrNu && huidigeBpm;
   if (loopt) {
@@ -1379,6 +1457,18 @@ function hartFrame(nu){
     if (dt >= 0 && dt < sys) { const x = dt / sys; c = x < 0.3 ? glad(x / 0.3) : x < 0.62 ? 1 : 1 - glad((x - 0.62) / 0.38); }
     if (volgendeKlop !== null) { const tn = volgendeKlop - nu; if (tn > 40 && tn < 170) a = Math.sin(Math.PI * (170 - tn) / 130); }
     const dp = dt - 50; if (dp >= 0 && dp < 300) p = Math.sin(Math.PI * dp / 300);
+  }
+  if (st === 'drie') {
+    if (!drie || huidigTab !== 'meten') return;
+    const cv = $('hart3d'), w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    if (w !== drie.w || h !== drie.h) { drie.r.setSize(w, h, false); drie.cam.aspect = w / h; drie.cam.updateProjectionMatrix(); drie.w = w; drie.h = h; }
+    if (!loopt && !drie.sleep) drie.draai += 0.004;     // rustig ronddraaien als er niet gemeten wordt
+    cv.classList.toggle('rust', !loopt);
+    drie.uni.uK.value = c; drie.uni.uB.value = a; drie.uni.uP.value = p;
+    drie.piv.rotation.set(drie.kantel, drie.draai, 0);
+    drie.r.render(drie.sc, drie.cam);
+    return;
   }
   $('hEchtWrap').classList.toggle('rust', !loopt);
   $('hVentr').setAttribute('transform', transformRond(112, 104, 1 - 0.07 * c, 1 - 0.11 * c, -3 * c));
