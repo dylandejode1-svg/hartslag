@@ -211,6 +211,21 @@
   </div>
  </div>
 
+ <div class="paneel" id="kijkPaneel">
+  <div class="label">📺 Live meekijken op je pc</div>
+  <div class="zacht klein" style="margin:4px 0 10px">Meet met je gsm en de Polar H10, en bekijk alles live op je pc of tablet. Beide toestellen moeten internet hebben.</div>
+  <div class="rij"><button id="ontvangKnop">💻 Ontvang van gsm (klik hier op je pc)</button></div>
+  <div id="kijkCodeVak" hidden style="text-align:center;margin:12px 0 4px">
+   <div class="zacht klein">Typ deze code in de app op je gsm</div>
+   <div id="kijkCode" style="font-size:2.6em;font-weight:750;letter-spacing:.08em;font-variant-numeric:tabular-nums">--- ---</div>
+  </div>
+  <div class="rij" style="margin-top:10px">
+   <input id="zendCode" inputmode="numeric" maxlength="7" placeholder="code van je pc" style="flex:1;min-width:130px;padding:10px;border-radius:10px;border:1px solid #333a48;background:#12151b;color:var(--tekst);font:inherit;font-size:1.1em;letter-spacing:.1em">
+   <button id="zendKnop">📡 Stuur naar pc</button>
+  </div>
+  <div id="kijkStatus" class="zacht klein" style="margin-top:8px"></div>
+ </div>
+
  <div class="paneel" id="uitleg">
   <div class="label">Zo meet je</div>
   <ol class="klein zacht" id="uitlegH10" hidden>
@@ -472,6 +487,7 @@ function stopMeting(stil){
   wakeLock = null;
   volgendeKlop = null;
   if (h10.device) { try { h10.device.gatt.disconnect(); } catch(e) {} }
+  ontvangen = false;
   $('hartWrap').classList.add('rust');
   $('startKnop').classList.remove('stop');
   $('wisselKnop').hidden = true;
@@ -590,6 +606,7 @@ async function startEcg(server){
 }
 
 function hrBericht(dv){
+  stuurDoor('hr', dv);
   const nu = performance.now();
   const vlag = dv.getUint8(0); let i = 1;
   const hr = (vlag & 1) ? dv.getUint16(i, true) : dv.getUint8(i); i += (vlag & 1) ? 2 : 1;
@@ -611,6 +628,7 @@ function hrBericht(dv){
 }
 
 function ecgBericht(dv){
+  stuurDoor('ecg', dv);
   if (dv.byteLength < 13 || dv.getUint8(0) !== 0x00 || dv.getUint8(9) !== 0x00) return;
   const nu = performance.now(), n = Math.floor((dv.byteLength - 10) / 3);
   let t0 = nu - (n - 1) * ECG_STAP;
@@ -1478,6 +1496,100 @@ function hartFrame(nu){
   $('hDonker').setAttribute('opacity', (c * 0.22).toFixed(3));
   $('hAtriaDonker').setAttribute('opacity', (a * 0.25).toFixed(3));
 }
+
+// ------------------------------------------------------------ live meekijken: gsm stuurt de band-gegevens naar de pc
+// Rechtstreekse verbinding tussen beide toestellen (WebRTC). PeerJS' gratis dienst stelt ze enkel aan elkaar voor.
+let peer = null, kijkConn = null, zendConn = null, ontvangen = false;
+async function laadPeer(){
+  if (window.Peer) return;
+  await new Promise((ok, nok) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'; sc.onload = ok; sc.onerror = nok; document.head.appendChild(sc); });
+}
+function kijkStatus(t, ok){ $('kijkStatus').textContent = t; $('kijkStatus').style.color = ok ? 'var(--groen)' : ''; }
+
+// ----- op de pc: ontvangen
+function stopOntvangen(){
+  try { if (peer) peer.destroy(); } catch(e) {}
+  peer = null; kijkConn = null;
+  $('kijkCodeVak').hidden = true; $('ontvangKnop').textContent = '💻 Ontvang van gsm (klik hier op je pc)';
+  if (ontvangen) stopMeting();
+  kijkStatus('');
+}
+async function startOntvangKanaal(){
+  try { await laadPeer(); } catch(e) { toast('Kon de verbindingssoftware niet laden. Heb je internet?'); return; }
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  peer = new Peer('hartslag-' + code);
+  peer.on('open', () => {
+    $('kijkCode').textContent = code.slice(0, 3) + ' ' + code.slice(3); $('kijkCodeVak').hidden = false;
+    $('ontvangKnop').textContent = '✕ Stoppen met ontvangen';
+    kijkStatus('Wachten op je gsm… Verbind daar je Polar H10, typ deze code en tik op „Stuur naar pc”.');
+  });
+  peer.on('connection', c => {
+    if (kijkConn && kijkConn !== c) { try { kijkConn.close(); } catch(e) {} }
+    kijkConn = c;
+    c.on('open', () => { kijkStatus('📱 Gsm verbonden: je ziet de meting live.', true); startOntvangen(); });
+    c.on('data', ontvangData);
+    c.on('close', () => { if (kijkConn === c) { kijkConn = null; kijkStatus('De gsm is losgekoppeld. Je kunt opnieuw verbinden met dezelfde code.'); if (ontvangen) stopMeting(); } });
+  });
+  peer.on('error', e => {
+    if (e.type === 'unavailable-id') { try { peer.destroy(); } catch(_) {} peer = null; startOntvangKanaal(); return; }
+    kijkStatus('Verbindingsfout: ' + e.type);
+  });
+}
+$('ontvangKnop').onclick = () => { if (peer && !zendConn) stopOntvangen(); else if (!peer) startOntvangKanaal(); };
+
+function startOntvangen(){
+  if (actief) stopMeting(true);
+  bron = 'h10';
+  resetMeting();
+  h10 = nieuweH10(); h10.naam = 'Polar H10 (via gsm)';
+  ecgPauzeT = null;
+  ontvangen = true; actief = true; meetStart = Date.now();
+  $('startKnop').textContent = '■ Stop meting'; $('startKnop').classList.add('stop');
+  $('uitleg').style.display = 'none';
+  toonBron();
+}
+function ontvangData(d){
+  if (!ontvangen || !d) return;
+  if (d.k === 'hr' || d.k === 'ecg') {
+    const dv = new DataView(new Uint8Array(d.b).buffer);
+    if (d.k === 'hr') hrBericht(dv); else ecgBericht(dv);
+  } else if (d.k === 'info') {
+    if (d.naam) h10.naam = d.naam + ' (via gsm)';
+    if (d.batterij != null) h10.batterij = d.batterij;
+  }
+}
+
+// ----- op de gsm: doorsturen
+function stuurDoor(k, dv){
+  if (!zendConn || !zendConn.open || ontvangen) return;
+  try { zendConn.send({k, b: Array.from(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength))}); } catch(e) {}
+}
+function stuurInfo(){ if (zendConn && zendConn.open) try { zendConn.send({k: 'info', naam: h10.naam || '', batterij: h10.batterij}); } catch(e) {} }
+setInterval(stuurInfo, 10000);
+function stopZenden(){
+  try { if (zendConn) zendConn.close(); } catch(e) {}
+  zendConn = null; $('zendKnop').textContent = '📡 Stuur naar pc'; kijkStatus('Doorsturen gestopt.');
+}
+$('zendKnop').onclick = async () => {
+  if (zendConn) { stopZenden(); return; }
+  const code = ($('zendCode').value || '').replace(/\D/g, '');
+  if (code.length !== 6) { toast('Typ de 6 cijfers die op je pc staan'); return; }
+  if (bron !== 'h10') toast('Doorsturen werkt met de Polar H10: kies Polar H10 en verbind je band.');
+  try { await laadPeer(); } catch(e) { toast('Kon de verbindingssoftware niet laden. Heb je internet?'); return; }
+  kijkStatus('Verbinden met je pc…');
+  const verbind = () => {
+    const c = peer.connect('hartslag-' + code, {serialization: 'json', reliable: true});
+    c.on('open', () => { zendConn = c; $('zendKnop').textContent = '✕ Stop doorsturen'; kijkStatus('✔ Verbonden met je pc: je meting gaat nu live door.', true); stuurInfo(); });
+    c.on('close', () => { if (zendConn === c) { zendConn = null; $('zendKnop').textContent = '📡 Stuur naar pc'; kijkStatus('Verbinding met de pc verbroken.'); } });
+  };
+  if (!peer) {
+    peer = new Peer();
+    peer.on('error', e => kijkStatus(e.type === 'peer-unavailable' ? 'Code niet gevonden. Klopt de code, en staat de pc nog op „Ontvang van gsm”?' : 'Verbindingsfout: ' + e.type));
+    peer.on('open', verbind);
+  } else if (peer.open) verbind();
+  else peer.on('open', verbind);
+};
+$('zendCode').oninput = e => { const v = e.target.value.replace(/\D/g, '').slice(0, 6); e.target.value = v.length > 3 ? v.slice(0, 3) + ' ' + v.slice(3) : v; };
 
 // ------------------------------------------------------------ ECG-knoppen
 $('ecgPauze').onclick = () => {
