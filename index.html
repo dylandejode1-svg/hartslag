@@ -108,6 +108,7 @@
   <button id="startKnop" class="groot">▶ Start meting</button>
   <div class="rij" style="margin-top:10px;justify-content:center">
    <button id="wisselKnop" hidden>📷 Andere camera</button>
+   <button id="zoekAlles" hidden>🔍 Toon alle Bluetooth-toestellen</button>
   </div>
  </div>
 
@@ -358,6 +359,7 @@ function toonBron(){
   $('bronCam').disabled = $('bronH10').disabled = actief;
   $('uitlegCam').hidden = bron !== 'camera';
   $('uitlegH10').hidden = bron !== 'h10';
+  $('zoekAlles').hidden = bron !== 'h10' || actief;
   $('golfLabel').textContent = bron === 'h10' ? 'ECG – je echte hartgolf, elk wit bolletje is een slag' : 'Pulsgolf – elk wit bolletje is een hartslag';
   if (!actief) {
     $('startKnop').textContent = bron === 'h10' ? '🔗 Verbind Polar H10' : '▶ Start meting';
@@ -378,18 +380,20 @@ const ECG_STAP = 1000 / 130;   // de H10 meet ECG 130 keer per seconde
 function nieuweH10(){ return {device: null, ecg: [], rPieken: [], ecgLaatste: null, rTot: 0, laatsteBeat: null, contact: null, batterij: null, hrWaarde: null, ecgOk: false, naam: ''}; }
 let h10 = nieuweH10();
 
-async function startH10(){
+$('zoekAlles').onclick = () => { if (!actief) startH10(true); };
+
+async function startH10(alles){
   if (!navigator.bluetooth) { toast('Bluetooth werkt hier niet. Gebruik Chrome op Android of op je pc.'); return; }
   let device;
   try {
-    device = await navigator.bluetooth.requestDevice({
-      filters: [{namePrefix: 'Polar'}, {services: ['heart_rate']}],
-      optionalServices: ['heart_rate', 'battery_service', PMD_SERVICE]
-    });
+    // Normaal tonen we enkel hartslagbanden; met de zoekknop alle Bluetooth-toestellen in de buurt.
+    device = await navigator.bluetooth.requestDevice(alles
+      ? {acceptAllDevices: true, optionalServices: ['heart_rate', 'battery_service', PMD_SERVICE]}
+      : {filters: [{namePrefix: 'Polar'}, {services: ['heart_rate']}], optionalServices: ['heart_rate', 'battery_service', PMD_SERVICE]});
   } catch(e) {
     // Toon altijd wat er misging, zodat je weet wat je moet aanpassen.
     let uitleg = e.name + ': ' + e.message;
-    if (/cancel/i.test(e.message)) uitleg = 'Geen band gekozen. Tik opnieuw op Verbind en kies je band in de lijst.';
+    if (/cancel/i.test(e.message)) uitleg = 'Geen band gekozen. Bleef de lijst leeg? Tik dan op "Toon alle Bluetooth-toestellen" en kijk of je Polar daar wel tussen staat.';
     else {
       let beschikbaar = null;
       try { if (navigator.bluetooth.getAvailability) beschikbaar = await navigator.bluetooth.getAvailability(); } catch(_) {}
